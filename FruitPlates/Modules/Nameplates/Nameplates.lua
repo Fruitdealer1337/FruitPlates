@@ -1478,6 +1478,33 @@ function NP:EnsureUnitTypeLayout(frame)
 end
 
 
+-- Non-target dimming.
+-- The raw Blizzard plate alpha is forced back to 1 elsewhere (target detection
+-- and totem clickability rely on it), so the fade is applied to our own child
+-- UnitFrame instead. Every FruitPlates element is parented to it, so alpha is
+-- inherited by health bar, name, level, castbar, icons and auras at once.
+function NP:GetNonTargetAlpha()
+    local db = self.db and self.db.targetAlpha
+    if not db or db.enable == false then return 1 end
+
+    local alpha = tonumber(db.nonTarget)
+    if not alpha then return 0.45 end
+    if alpha < 0.05 then alpha = 0.05 end
+    if alpha > 1 then alpha = 1 end
+    return alpha
+end
+
+function NP:Update_PlateAlpha(frame)
+    if not frame then return end
+
+    local alpha = 1
+    if hasTarget and not frame.isTarget then
+        alpha = self:GetNonTargetAlpha()
+    end
+
+    SetAlphaIfChanged(frame, alpha)
+end
+
 function NP:SetPlateFrameLevel(frame, isTarget)
     if not frame or not frame.plateID then return end
     local level = isTarget and 890 or (10 + frame.plateID * 2)
@@ -1544,6 +1571,21 @@ function NP:SetSize(plate)
     local castDB = GetSizingCastBarDB(self.db, layoutType)
     local width = (healthDB and healthDB.width) or (side == "friendly" and self.db.plateSize.friendlyWidth or self.db.plateSize.enemyWidth) or 120
     local height = ((healthDB and healthDB.height) or 10) + ((castDB and castDB.enable and castDB.height) or 0) + 28
+
+    -- The raw plate is centred on the unit while the healthbar can be nudged
+    -- sideways, and the bar draws a border and optional outline outside its own
+    -- rect. Matching the bar width exactly leaves all of that outside the
+    -- clickable box, so the ends of a plate look hoverable but are not. Grow the
+    -- box to cover the bar, whatever offset it sits at, plus the edge padding.
+    -- Height is deliberately left alone: the healthbar is anchored to the plate's
+    -- TOP, so changing it would drag the whole layout vertically.
+    local hitPadding = tonumber(self.db.hitboxPadding)
+    if not hitPadding then hitPadding = 4 end
+    if hitPadding < 0 then hitPadding = 0 end
+    if hitPadding > 20 then hitPadding = 20 end
+
+    local barOffset = math.abs(tonumber(healthDB and healthDB.xOffset) or 0)
+    width = width + 2 * (barOffset + hitPadding)
 
     -- Restore normal raw plate alpha after a reused frame leaves totem-icon mode.
     -- Do not touch raw Blizzard plate strata/framelevel here; that old fallback
@@ -1651,6 +1693,7 @@ function NP:OnShow(isConfig, dontHideHighlight)
     NP:HideNativePlateParts(frame)
     NP:SetSize(plate)
     NP:SetPlateFrameLevel(frame, frame.isTarget)
+    NP:Update_PlateAlpha(frame)
     frame:Show()
 end
 
@@ -1722,6 +1765,9 @@ function NP:OnHide()
         frame.CastBar.channeling = nil
         frame.CastBar:Hide()
     end
+    -- Plate frames are recycled by the client. A dimmed frame must not be
+    -- handed back out still faded before the next target pass runs.
+    SetAlphaIfChanged(frame, 1)
     frame:Hide()
 end
 
@@ -1763,7 +1809,9 @@ function NP:HideNativePlateParts(frame, force)
     end
     FP:WipeObject(frame.oldCastBarBorder)
     FP:WipeObject(frame.oldBorder)
-    FP:WipeObject(frame.oldHighlight)
+    -- Muted, not hidden: this region is the client's own "plate under the
+    -- cursor" sensor and hiding it latches the answer off.
+    FP:MuteObject(frame.oldHighlight)
     FP:WipeObject(frame.Threat)
     if frame.BossIcon then frame.BossIcon:SetAlpha(0) end
     if frame.EliteIcon then frame.EliteIcon:SetAlpha(0) end
@@ -1868,6 +1916,7 @@ function NP:SetTargetFrame(frame)
 
     if wasTarget ~= frame.isTarget then
         self:SetPlateFrameLevel(frame, frame.isTarget)
+        self:Update_PlateAlpha(frame)
         self:Update_Highlight(frame)
         self:Update_CastBar(frame, nil, frame.unit or frame.castbarUnit)
         if self.Update_Auras then self:Update_Auras(frame, "target-changed") end
@@ -1919,7 +1968,7 @@ function NP:SetMouseoverFrame(frame)
     end
 
     if frame.oldHighlight then
-        FP:WipeObject(frame.oldHighlight)
+        FP:MuteObject(frame.oldHighlight)
     end
     if frame.oldCastBar then
         FP:WipeObject(frame.oldCastBar)
@@ -1990,6 +2039,7 @@ function NP:UpdateVisiblePlate(frame)
     self:Update_Health(frame)
     self:Update_CastBar(frame, nil, frame.unit or frame.castbarUnit)
     self:Update_Highlight(frame)
+    self:Update_PlateAlpha(frame)
 
     -- Heavy semantic/layout work is fixed-interval per plate, not FPS-bound.
     local now = GetTime()
@@ -2377,6 +2427,7 @@ function NP:RefreshTargetHighlightsNow()
             end
 
             frame.isTarget = isTarget
+            self:Update_PlateAlpha(frame)
 
             if strictTarget and not frame.isGroupUnit then
                 self:ApplyUnitTokenStrict(frame, "target")

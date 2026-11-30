@@ -78,6 +78,13 @@ local HIGHLIGHT_MODES = {
     {label = "Class Icon Only", value = "ICON"},
 }
 
+local MOUSEOVER_HIGHLIGHT_MODES = {
+    {label = "Blizzard Highlight", value = "BLIZZARD"},
+    {label = "Selection Box", value = "BOX"},
+    {label = "Outline Glow", value = "BORDER"},
+    {label = "Brighten Bar", value = "BRIGHTEN"},
+}
+
 
 local CASTBAR_MODES = {
     {label = "Enemy Plates", value = "ENEMY"},
@@ -858,6 +865,39 @@ function Config:FamilyFromPlateGroup(group)
     return "npc"
 end
 
+function Config:EnsureTargetAlphaDB()
+    local nameplates = FP.db and FP.db.nameplates
+    if not nameplates then return {} end
+
+    nameplates.targetAlpha = nameplates.targetAlpha or {}
+    local db = nameplates.targetAlpha
+    if db.enable == nil then db.enable = true end
+    if db.nonTarget == nil then db.nonTarget = 0.45 end
+    return db
+end
+
+function Config:EnsureMouseoverHighlightDB()
+    local nameplates = FP.db and FP.db.nameplates
+    if not nameplates then return {} end
+
+    nameplates.highlight = nameplates.highlight or {}
+    nameplates.highlight.mouseover = nameplates.highlight.mouseover or {}
+
+    local db = nameplates.highlight.mouseover
+    if db.enable == nil then db.enable = true end
+    if db.mode == nil then db.mode = "BLIZZARD" end
+    if tonumber(db.alpha) == nil then db.alpha = 0.4 end
+    if tonumber(db.padding) == nil then db.padding = 5 end
+    if tonumber(db.boxThickness) == nil then db.boxThickness = 1 end
+
+    db.color = db.color or {}
+    if tonumber(db.color.r) == nil then db.color.r = 1 end
+    if tonumber(db.color.g) == nil then db.color.g = 1 end
+    if tonumber(db.color.b) == nil then db.color.b = 1 end
+
+    return db
+end
+
 function Config:EnsureHighlightDB(unitDB)
     unitDB.highlight = unitDB.highlight or {}
 
@@ -923,11 +963,43 @@ function Config:BuildGeneral()
         function() return FP.db.nameplates.enable ~= false end,
         function(v) FP.db.nameplates.enable = v end)
 
-    self:CreateDescription(p, "FruitPlates is heavily focused on the |cff36f0b0arena environment|r. Most features rely on trusted unit tokens: arena1-5, arenapets, target, focus, and party/raid members. Due to 3.3.5a client limitations, open-world detection is more limited and usually depends on target, focus, mouseover, or party/raid data.", 22, -102, 560, 11)
+    self:CreateCheck(p, "Fade Non-Target Plates", "Dims every nameplate except your current target, like the default UI.", 300, -28,
+        function() return self:EnsureTargetAlphaDB().enable ~= false end,
+        function(v) self:EnsureTargetAlphaDB().enable = v end)
 
-    self:CreateDescription(p, "|cffff4444IMPORTANT!!!|r FruitPlates is still in an early public testing stage. Bugs may happen during heavy gameplay or testing, so please report them properly if you find any. Every effort has been made to keep the addon optimized and lightweight. Future builds and updates will be posted in my GitHub repo.", 22, -230, 560, 11)
+    self:CreateSlider(p, "Non-Target Alpha", "1.00 = no fade, 0.10 = almost invisible. Only applies while you have a target.", 300, -96, 0.1, 1.0, 0.05,
+        function() return self:EnsureTargetAlphaDB().nonTarget or 0.45 end,
+        function(v) self:EnsureTargetAlphaDB().nonTarget = v end)
 
-    p:SetHeight(460)
+    self:CreateCheck(p, "Highlight Plate Under Cursor", "Marks the plate the mouse is hovering, like the default nameplates.", 22, -96,
+        function() return self:EnsureMouseoverHighlightDB().enable ~= false end,
+        function(v) self:EnsureMouseoverHighlightDB().enable = v end)
+
+    self:CreateDropdown(p, "Hover Style", nil, 24, -182, 210, MOUSEOVER_HIGHLIGHT_MODES,
+        function() return self:EnsureMouseoverHighlightDB().mode or "BLIZZARD" end,
+        function(v) self:EnsureMouseoverHighlightDB().mode = v end)
+
+    self:CreateSlider(p, "Hover Strength", "How visible the hover is.", 300, -182, 0.05, 1.0, 0.05,
+        function() return self:EnsureMouseoverHighlightDB().alpha or 0.4 end,
+        function(v) self:EnsureMouseoverHighlightDB().alpha = v end)
+
+    self:CreateSlider(p, "Hover Edge Size", "Gap around the bar for Selection Box, glow size for Outline Glow.", 24, -262, 0, 14, 1,
+        function() return self:EnsureMouseoverHighlightDB().padding or 5 end,
+        function(v) self:EnsureMouseoverHighlightDB().padding = v end)
+
+    self:CreateSlider(p, "Box Thickness", "Line weight of the Selection Box, in pixels.", 300, -262, 1, 6, 1,
+        function() return self:EnsureMouseoverHighlightDB().boxThickness or 1 end,
+        function(v) self:EnsureMouseoverHighlightDB().boxThickness = v end)
+
+    self:CreateSlider(p, "Click Area Padding", "Extra pixels around the healthbar that can be hovered and clicked.", 24, -342, 0, 20, 1,
+        function() return tonumber(FP.db.nameplates.hitboxPadding) or 4 end,
+        function(v) FP.db.nameplates.hitboxPadding = v end)
+
+    self:CreateDescription(p, "FruitPlates is heavily focused on the |cff36f0b0arena environment|r. Most features rely on trusted unit tokens: arena1-5, arenapets, target, focus, and party/raid members. Due to 3.3.5a client limitations, open-world detection is more limited and usually depends on target, focus, mouseover, or party/raid data.", 22, -422, 560, 11)
+
+    self:CreateDescription(p, "|cffff4444IMPORTANT!!!|r FruitPlates is still in an early public testing stage. Bugs may happen during heavy gameplay or testing, so please report them properly if you find any. Every effort has been made to keep the addon optimized and lightweight. Future builds and updates will be posted in my GitHub repo.", 22, -550, 560, 11)
+
+    p:SetHeight(780)
 end
 
 
@@ -2215,7 +2287,7 @@ function Config:GetAuraPrioritySlotDB(key)
     elseif key == "right" then
         if slot.enable == nil then slot.enable = true end
         if slot.size == nil then slot.size = 20 end
-        if slot.maxIcons == nil then slot.maxIcons = 2 end
+        if slot.maxIcons == nil then slot.maxIcons = 4 end
         if slot.spacing == nil then slot.spacing = 2 end
         if slot.xOffset == nil then slot.xOffset = 25 end
         if slot.yOffset == nil then slot.yOffset = 0 end
@@ -2326,8 +2398,8 @@ function Config:BuildPrioritySlotControls(p, key, x, y)
             function(v) self:GetAuraPrioritySlotDB(key).stackSize = v end)
         return y - 510
     elseif key == "right" then
-        self:CreateSlider(p, "Max Icons", nil, x, y - 74, 1, 2, 1,
-            function() return self:GetAuraPrioritySlotDB(key).maxIcons or 2 end,
+        self:CreateSlider(p, "Max Icons", nil, x, y - 74, 1, 4, 1,
+            function() return self:GetAuraPrioritySlotDB(key).maxIcons or 4 end,
             function(v) self:GetAuraPrioritySlotDB(key).maxIcons = v end)
         self:CreateSlider(p, "Spacing", nil, x + 300, y - 74, 0, 12, 1,
             function() return self:GetAuraPrioritySlotDB(key).spacing or 2 end,

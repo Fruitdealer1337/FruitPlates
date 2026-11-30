@@ -312,7 +312,13 @@ FP.PriorityAuraData = {
         [11305] = {type = "buffs_other", priority = 4}, -- Sprint
         [43012] = {type = "buffs_other", priority = 4}, -- Ice Barrier
         [48066] = {type = "buffs_other", priority = 4, highlight = 5}, -- Power Word: Shield
-        [58597] = {type = "buffs_other", priority = 4}, -- Sacred Shield
+        [974] = {type = "buffs_other", priority = 4}, -- Earth Shield rank 1
+        [32593] = {type = "buffs_other", priority = 4}, -- Earth Shield rank 2
+        [32594] = {type = "buffs_other", priority = 4}, -- Earth Shield rank 3
+        [49283] = {type = "buffs_other", priority = 4}, -- Earth Shield rank 4
+        [49284] = {type = "buffs_other", priority = 4}, -- Earth Shield rank 5
+        [53601] = {type = "buffs_other", priority = 4}, -- Sacred Shield
+        [58597] = {type = "buffs_other", priority = 4}, -- Sacred Shield proc
 
         [3034] = {type = "buffs_other", priority = 5}, -- Viper Sting
         [5118] = {type = "buffs_other", priority = 6}, -- Aspect of the Cheetah

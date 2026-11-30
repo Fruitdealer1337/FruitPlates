@@ -76,6 +76,19 @@ function FP:SafeSetCVar(cvar, value)
     if SetCVar then pcall(SetCVar, cvar, value) end
 end
 
+-- Same visual result as WipeObject, but the object's own shown state is left
+-- untouched. The nameplate highlight region is driven by the client as a
+-- mouseover sensor: hiding it latches IsShown() to false until the cursor
+-- leaves and re-enters a plate, which makes stacked plates unreadable. Alpha 0
+-- makes it draw nothing while the client keeps Show/Hide live.
+function FP:MuteObject(object)
+    if not object then return end
+
+    if object.SetAlpha and (not object.GetAlpha or object:GetAlpha() ~= 0) then
+        object:SetAlpha(0)
+    end
+end
+
 function FP:WipeObject(object)
     if not object then return end
 

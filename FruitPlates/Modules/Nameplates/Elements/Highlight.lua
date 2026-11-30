@@ -2,10 +2,282 @@ local FP = _G.FruitPlates
 local NP = FP:GetModule("NamePlates")
 
 local CreateFrame = CreateFrame
+local GetTime = GetTime
 local math_max = math.max
 
 local function HideGlow(glow)
     if glow then glow:Hide() end
+end
+
+-- ---------------------------------------------------------------------------
+-- Mouseover (hover) highlight
+-- ---------------------------------------------------------------------------
+-- Stacked plates share screen space, so testing each plate on its own lights up
+-- everything under the cursor. Only one plate can actually be clicked, so the
+-- winner is resolved once per frame across every visible plate at the same time.
+--
+-- Priority: the client's own highlight region wins, because that is literally
+-- the plate a click would hit. When it is unavailable -- FruitPlates hides it
+-- for visual cleanup, so it blinks out for a frame at a time -- the cursor box
+-- test takes over, and the plate already being shown is kept rather than
+-- jumping to a neighbour that happens to be marginally closer.
+local hoverFrame
+local hoverStamp
+local hoverHeldUntil = 0
+
+-- How long the current winner may be kept alive without fresh proof. Long
+-- enough to ride out a blink, short enough that a wrong pick cannot stick.
+local HOVER_HOLD = 0.2
+
+local function IsHoverCandidate(frame)
+    if not frame or not frame.IsShown or not frame:IsShown() then return false end
+    if frame.isTotemPlate or frame.showTotemIcon then return false end
+    return true
+end
+
+local function HasNativeHoverProof(frame)
+    local native = frame.oldHighlight
+    if not native or not native.IsShown then return false end
+
+    -- The region has to stay invisible but shown for this to keep working. If
+    -- anything puts its alpha back, mute it again rather than letting the raw
+    -- Blizzard highlight flash over the custom plate.
+    if native.GetAlpha and native.SetAlpha and native:GetAlpha() ~= 0 then
+        native:SetAlpha(0)
+    end
+
+    return native:IsShown() and true or false
+end
+
+-- Returns the squared distance from the cursor to the centre of the plate's
+-- clickable box, or nil when the cursor is outside it. Click-through plates are
+-- collapsed to 0.001 by SetSize, so they fall out here on their own.
+local function CursorDistanceToPlate(frame, rawX, rawY)
+    local plate = frame.GetParent and frame:GetParent() or frame
+    if not plate or not plate.GetLeft then return nil end
+
+    local left, right = plate:GetLeft(), plate:GetRight()
+    local top, bottom = plate:GetTop(), plate:GetBottom()
+    if not left or not right or not top or not bottom then return nil end
+    if right - left < 1 or top - bottom < 1 then return nil end
+
+    local scale = plate.GetEffectiveScale and plate:GetEffectiveScale() or 1
+    if not scale or scale <= 0 then scale = 1 end
+
+    local x, y = rawX / scale, rawY / scale
+    if x < left or x > right or y < bottom or y > top then return nil end
+
+    local dx = x - (left + right) * 0.5
+    local dy = y - (top + bottom) * 0.5
+    return dx * dx + dy * dy
+end
+
+local function ResolveHoverFrame(module)
+    -- GetTime is fixed for the whole frame, so this runs once no matter how many
+    -- plates ask or how many times Update_Highlight is called.
+    local now = GetTime()
+    if hoverStamp == now then return hoverFrame end
+    hoverStamp = now
+
+    local plates = module.VisiblePlates
+    if not plates then
+        hoverFrame = nil
+        return nil
+    end
+
+    local rawX, rawY
+    if GetCursorPosition then rawX, rawY = GetCursorPosition() end
+
+    local nativeBest, nativeBestDist
+    local boxBest, boxBestDist
+    local keepPrevious = false
+
+    for frame in pairs(plates) do
+        if IsHoverCandidate(frame) then
+            local dist = rawX and CursorDistanceToPlate(frame, rawX, rawY) or nil
+
+            if HasNativeHoverProof(frame) then
+                if not nativeBest or (dist and (not nativeBestDist or dist < nativeBestDist)) then
+                    nativeBest, nativeBestDist = frame, dist
+                end
+            end
+
+            if dist then
+                if not boxBest or dist < boxBestDist then
+                    boxBest, boxBestDist = frame, dist
+                end
+                if frame == hoverFrame then keepPrevious = true end
+            end
+        end
+    end
+
+    if nativeBest then
+        hoverFrame = nativeBest
+        hoverHeldUntil = now + HOVER_HOLD
+    elseif keepPrevious and now < hoverHeldUntil then
+        -- Proof blinked out for a frame or two. Ride it out instead of
+        -- flickering to a neighbour, but only for HOVER_HOLD: holding
+        -- indefinitely is what makes the highlight stick to the wrong plate
+        -- when the boxes of stacked plates overlap.
+    else
+        hoverFrame = boxBest
+        hoverHeldUntil = 0
+    end
+
+    return hoverFrame
+end
+
+-- The exact file the client uses for its own mouseover highlight is not worth
+-- hardcoding: it differs between 3.3.5a builds and private-server patches. The
+-- native region is already in hand, so read the path straight off it. Every
+-- plate shares the same texture, so one successful lookup serves all of them.
+local nativeHighlightTexture
+
+local function GetNativeHighlightTexture(frame)
+    if nativeHighlightTexture then return nativeHighlightTexture end
+
+    local native = frame.oldHighlight
+    local path = native and native.GetTexture and native:GetTexture()
+    if type(path) == "string" and path ~= "" then
+        nativeHighlightTexture = path
+    end
+
+    return nativeHighlightTexture
+end
+
+local function HideHoverTexture(region)
+    local tex = region and region._fruitplatesHoverTex
+    if tex and tex:IsShown() then tex:Hide() end
+end
+
+local function ShowHoverTexture(region, layer, path, r, g, b, alpha)
+    if not region or not region.CreateTexture then return false end
+
+    local tex = region._fruitplatesHoverTex
+    if not tex then
+        tex = region:CreateTexture(nil, layer or "ARTWORK")
+        tex:SetAllPoints(region)
+        -- ADD blending is what makes the bar brighten instead of getting
+        -- covered by a flat rectangle, same as the default nameplates.
+        tex:SetBlendMode("ADD")
+        region._fruitplatesHoverTex = tex
+    end
+
+    local key = (path or "SOLID") .. "|" .. r .. "|" .. g .. "|" .. b
+    if tex._fruitplatesHoverKey ~= key then
+        if path then
+            tex:SetTexture(path)
+            tex:SetVertexColor(r, g, b)
+        else
+            -- Solid-color textures are multiplied by the vertex color, so it has
+            -- to be reset when switching back from a file texture.
+            tex:SetTexture(r, g, b)
+            tex:SetVertexColor(1, 1, 1)
+        end
+        tex._fruitplatesHoverKey = key
+    end
+
+    if tex:GetAlpha() ~= alpha then tex:SetAlpha(alpha) end
+    if not tex:IsShown() then tex:Show() end
+
+    return true
+end
+
+-- Selection box: a hard 1px rectangle rather than the soft backdrop glow, built
+-- from four solid textures the same way the healthbar and class icon draw their
+-- own outlines. A backdrop edgeFile cannot do this cleanly because the shipped
+-- border art is a blurred glow and the solid one is black, which no vertex
+-- colour can lift to white.
+local function CreateHoverBox(parent, name)
+    local box = CreateFrame("Frame", name, parent)
+    box.Top = box:CreateTexture(nil, "OVERLAY")
+    box.Bottom = box:CreateTexture(nil, "OVERLAY")
+    box.Left = box:CreateTexture(nil, "OVERLAY")
+    box.Right = box:CreateTexture(nil, "OVERLAY")
+    box:Hide()
+    return box
+end
+
+local function LayoutHoverBox(box, t, r, g, b)
+    if box._fruitplatesBoxT == t
+        and box._fruitplatesBoxR == r
+        and box._fruitplatesBoxG == g
+        and box._fruitplatesBoxB == b then
+        return
+    end
+    box._fruitplatesBoxT, box._fruitplatesBoxR = t, r
+    box._fruitplatesBoxG, box._fruitplatesBoxB = g, b
+
+    box.Top:ClearAllPoints()
+    box.Top:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
+    box.Top:SetPoint("TOPRIGHT", box, "TOPRIGHT", 0, 0)
+    box.Top:SetHeight(t)
+    box.Top:SetTexture(r, g, b, 1)
+    box.Top:Show()
+
+    box.Bottom:ClearAllPoints()
+    box.Bottom:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 0, 0)
+    box.Bottom:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 0, 0)
+    box.Bottom:SetHeight(t)
+    box.Bottom:SetTexture(r, g, b, 1)
+    box.Bottom:Show()
+
+    box.Left:ClearAllPoints()
+    box.Left:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
+    box.Left:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 0, 0)
+    box.Left:SetWidth(t)
+    box.Left:SetTexture(r, g, b, 1)
+    box.Left:Show()
+
+    box.Right:ClearAllPoints()
+    box.Right:SetPoint("TOPRIGHT", box, "TOPRIGHT", 0, 0)
+    box.Right:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 0, 0)
+    box.Right:SetWidth(t)
+    box.Right:SetTexture(r, g, b, 1)
+    box.Right:Show()
+end
+
+local function HideHoverBox(box)
+    if box and box:IsShown() then box:Hide() end
+end
+
+local function ShowHoverBox(box, anchor, gap, thickness, alpha, r, g, b)
+    if not box or not anchor then return false end
+
+    LayoutHoverBox(box, thickness, r, g, b)
+
+    if box._fruitplatesBoxAnchor ~= anchor or box._fruitplatesBoxGap ~= gap then
+        box._fruitplatesBoxAnchor, box._fruitplatesBoxGap = anchor, gap
+        box:ClearAllPoints()
+        box:SetPoint("TOPLEFT", anchor, "TOPLEFT", -gap, gap)
+        box:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", gap, -gap)
+    end
+
+    -- Sit above the anchor so the line is not buried under the element's own
+    -- border. The class icon lives far above the healthbar's level, so read the
+    -- level off whatever this box is actually wrapping.
+    if anchor.GetFrameLevel then
+        local level = anchor:GetFrameLevel() + 2
+        if box:GetFrameLevel() ~= level then box:SetFrameLevel(level) end
+    end
+
+    if box:GetAlpha() ~= alpha then box:SetAlpha(alpha) end
+    if not box:IsShown() then box:Show() end
+
+    return true
+end
+
+local function ClearHoverVisuals(frame)
+    HideHoverTexture(frame.Health)
+    HideHoverTexture(frame.ClassIcon)
+
+    local hl = frame.Highlight
+    if hl then
+        HideGlow(hl.HoverHealthGlow)
+        HideGlow(hl.HoverIconGlow)
+        HideHoverBox(hl.HoverHealthBox)
+        HideHoverBox(hl.HoverIconBox)
+    end
 end
 
 local function RegionVisible(region)
@@ -145,6 +417,27 @@ function NP:Construct_Highlight(parent)
     })
     hl.IconGlow:Hide()
 
+    -- Hover needs its own glow frames so it can sit on your current target
+    -- without the two fighting over one backdrop.
+    hl.HoverHealthGlow = CreateFrame("Frame", "$parentFruitHoverHealthGlow", parent)
+    hl.HoverHealthGlow:SetBackdrop({
+        edgeFile = FP:FetchMedia("border", "GlowBorder"),
+        edgeSize = 6,
+        insets = {left = 0, right = 0, top = 0, bottom = 0},
+    })
+    hl.HoverHealthGlow:Hide()
+
+    hl.HoverIconGlow = CreateFrame("Frame", "$parentFruitHoverIconGlow", parent)
+    hl.HoverIconGlow:SetBackdrop({
+        edgeFile = FP:FetchMedia("border", "GlowBorder"),
+        edgeSize = 6,
+        insets = {left = 0, right = 0, top = 0, bottom = 0},
+    })
+    hl.HoverIconGlow:Hide()
+
+    hl.HoverHealthBox = CreateHoverBox(parent, "$parentFruitHoverHealthBox")
+    hl.HoverIconBox = CreateHoverBox(parent, "$parentFruitHoverIconBox")
+
     return hl
 end
 
@@ -159,7 +452,138 @@ function NP:GetHighlightDBForFrame(frame)
     return db.target or {}
 end
 
+function NP:GetMouseoverHighlightDB()
+    local root = self.db or {}
+    local highlight = root.highlight or {}
+    return highlight.mouseover or {}
+end
+
+function NP:Update_MouseoverHighlight(frame)
+    local db = self:GetMouseoverHighlightDB()
+
+    if db.enable == false or frame.isTotemPlate or frame.showTotemIcon then
+        ClearHoverVisuals(frame)
+        frame.isHovered = nil
+        if hoverFrame == frame then hoverFrame = nil end
+        return
+    end
+
+    local hovered = ResolveHoverFrame(self) == frame
+    frame.isHovered = hovered or nil
+
+    if not hovered then
+        ClearHoverVisuals(frame)
+        return
+    end
+
+    local health = frame.Health
+    local icon = frame.ClassIcon
+    local hl = frame.Highlight
+
+    local alpha = tonumber(db.alpha) or 0.4
+    if alpha < 0.05 then alpha = 0.05 end
+    if alpha > 1 then alpha = 1 end
+
+    local color = db.color or {}
+    local r = tonumber(color.r) or 1
+    local g = tonumber(color.g) or 1
+    local b = tonumber(color.b) or 1
+
+    local mode = db.mode or "BLIZZARD"
+
+    local edge = tonumber(db.padding) or 5
+    if edge < 0 then edge = 0 end
+    if edge > 14 then edge = 14 end
+
+    -- Selection box: a crisp rectangle around each element, the ThreatPlates
+    -- look. The bar art itself is left untouched.
+    if mode == "BOX" and hl then
+        HideHoverTexture(health)
+        HideHoverTexture(icon)
+        HideGlow(hl.HoverHealthGlow)
+        HideGlow(hl.HoverIconGlow)
+
+        local thickness = tonumber(db.boxThickness) or 1
+        if thickness < 1 then thickness = 1 end
+        if thickness > 6 then thickness = 6 end
+
+        if RegionVisible(health) then
+            ShowHoverBox(hl.HoverHealthBox, health, edge, thickness, alpha, r, g, b)
+        else
+            HideHoverBox(hl.HoverHealthBox)
+        end
+
+        if RegionVisible(icon) then
+            ShowHoverBox(hl.HoverIconBox, icon, edge, thickness, alpha, r, g, b)
+        else
+            HideHoverBox(hl.HoverIconBox)
+        end
+
+        return
+    end
+
+    if hl then
+        HideHoverBox(hl.HoverHealthBox)
+        HideHoverBox(hl.HoverIconBox)
+    end
+
+    -- Outline glow: leaves the bar art completely alone and only draws a soft
+    -- edge around it, reusing the same backdrop machinery as the target glow.
+    if mode == "BORDER" and hl and health then
+        HideHoverTexture(health)
+        HideHoverTexture(icon)
+
+        -- The glow art needs room to fade; flush against the bar it disappears.
+        local size = edge
+        if size < 2 then size = 2 end
+
+        if RegionVisible(health) then
+            ShowGlow(hl.HoverHealthGlow, health, frame, size, alpha, color)
+        else
+            HideGlow(hl.HoverHealthGlow)
+        end
+
+        if RegionVisible(icon) then
+            ShowGlow(hl.HoverIconGlow, icon, frame, size, alpha, color)
+        else
+            HideGlow(hl.HoverIconGlow)
+        end
+
+        return
+    end
+
+    if hl then
+        HideGlow(hl.HoverHealthGlow)
+        HideGlow(hl.HoverIconGlow)
+    end
+
+    -- BLIZZARD borrows the client's own highlight art and stretches it over the
+    -- custom bar. BRIGHTEN keeps the old flat wash, which needs no texture file.
+    local path
+    if mode ~= "BRIGHTEN" then
+        path = GetNativeHighlightTexture(frame) or (FP.media and FP.media.highlight)
+    end
+
+    -- ARTWORK sits above the statusbar fill but below the outline and text.
+    if RegionVisible(health) then
+        ShowHoverTexture(health, "ARTWORK", path, r, g, b, alpha)
+    else
+        HideHoverTexture(health)
+    end
+
+    -- The class icon draws its art on ARTWORK, so the hover goes one layer up.
+    if RegionVisible(icon) then
+        ShowHoverTexture(icon, "OVERLAY", path, r, g, b, alpha)
+    else
+        HideHoverTexture(icon)
+    end
+end
+
 function NP:Update_Highlight(frame)
+    if not frame then return end
+
+    self:Update_MouseoverHighlight(frame)
+
     local hl = frame.Highlight
     if not hl or not frame.Health then return end
 

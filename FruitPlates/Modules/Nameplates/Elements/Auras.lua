@@ -930,9 +930,9 @@ local function RenderPriorityRightIcons(auras, parent, records, db)
         return 0
     end
 
-    local maxIcons = tonumber(slotDB.maxIcons) or 2
+    local maxIcons = tonumber(slotDB.maxIcons) or 4
     if maxIcons < 1 then maxIcons = 1 end
-    if maxIcons > 2 then maxIcons = 2 end
+    if maxIcons > 4 then maxIcons = 4 end
 
     local size = tonumber(slotDB.size) or 20
     local spacing = tonumber(slotDB.spacing) or 2
