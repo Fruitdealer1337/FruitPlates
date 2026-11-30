@@ -156,6 +156,11 @@ function NP:ApplyTotemNameplate(frame, info, db)
     health:SetPoint("CENTER", frame, "CENTER", plateDB.xOffset or 0, plateDB.yOffset or 0)
     health:SetWidth(plateDB.width or 74)
     health:SetHeight(plateDB.height or 7)
+    -- This overwrites geometry that Configure_HealthBar caches by key. Drop the
+    -- key so the next normal configure rebuilds it. OnHide used to wipe it on
+    -- every hide for every plate, which made each plate that scrolled into view
+    -- rebuild its whole bar just to cover this one case.
+    health._fruitplatesConfigKey = nil
     health:SetMinMaxValues(0, 1)
     health:SetValue(1)
 
@@ -173,6 +178,12 @@ function NP:ApplyTotemNameplate(frame, info, db)
     if health.OutlineBottom then health.OutlineBottom:Hide() end
     if health.OutlineLeft then health.OutlineLeft:Hide() end
     if health.OutlineRight then health.OutlineRight:Hide() end
+    -- Same reason: the outline cache must not claim these are still shown.
+    health._fruitplatesOutlineT = nil
+    health._fruitplatesOutlineR = nil
+    health._fruitplatesOutlineG = nil
+    health._fruitplatesOutlineB = nil
+    health._fruitplatesOutlineGrowth = nil
 
     local textDB = plateDB.text or {}
     if textDB.enable ~= false and frame.Name then

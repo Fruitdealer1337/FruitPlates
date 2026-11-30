@@ -74,6 +74,29 @@ local function TimeColor(seconds)
     return 1, 1, 1
 end
 
+-- Every write to an icon's duration text and colour goes through these two.
+-- The timer skips SetText when the text has not changed, which is only safe if
+-- the remembered value is always what the font string really shows; with other
+-- writers going around the memo (icon setup, clearing), a reused icon could
+-- keep a stale number for up to a second.
+local function SetDurationText(icon, text)
+    local label = icon and icon.Duration
+    if not label then return end
+    if icon._fruitplatesDurationText ~= text then
+        icon._fruitplatesDurationText = text
+        label:SetText(text)
+    end
+end
+
+local function SetDurationColor(icon, r, g, b)
+    local label = icon and icon.Duration
+    if not label then return end
+    if icon._fruitplatesDurR ~= r or icon._fruitplatesDurG ~= g or icon._fruitplatesDurB ~= b then
+        icon._fruitplatesDurR, icon._fruitplatesDurG, icon._fruitplatesDurB = r, g, b
+        label:SetTextColor(r, g, b, 1)
+    end
+end
+
 local function IsNPCUnitType(unitType)
     return unitType == "ENEMY_NPC" or unitType == "FRIENDLY_NPC"
 end
@@ -311,6 +334,7 @@ local function ConfigureIcon(icon, db)
 
     icon.Swipe:SetAllPoints(icon)
     icon.Swipe:SetTexture(swipePath)
+    icon._fruitplatesSwipeIndex = nil
     icon.Swipe:SetVertexColor(0, 0, 0, 1)
     icon.Swipe:Hide()
 
@@ -322,7 +346,7 @@ local function ConfigureIcon(icon, db)
     FP:CreateBorder(icon)
 
     icon.Duration:SetPoint("TOP", icon, "BOTTOM", 0, -1)
-    icon.Duration:SetTextColor(1, 1, 1, 1)
+    SetDurationColor(icon, 1, 1, 1)
 
     icon.Count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -1, 1)
     icon.Count:SetTextColor(0.20, 0.95, 0.70, 1)
@@ -345,7 +369,8 @@ local function UpdateAuraSwipe(icon, remaining, db)
     if not icon or not icon.Swipe then return end
 
     if not db or db.showSwipe == false or not icon.duration or icon.duration <= 0 or not remaining or remaining <= 0 then
-        icon.Swipe:Hide()
+        -- Called every frame now, so do not re-hide what is already hidden.
+        if icon.Swipe:IsShown() then icon.Swipe:Hide() end
         return
     end
 
@@ -355,26 +380,49 @@ local function UpdateAuraSwipe(icon, remaining, db)
     -- 8x8 swipe spritesheet. Higher remaining time uses later frames;
     -- horizontal coords are flipped so the sweep matches the bundled texture.
     local frameIndex = math.floor(progress * 63)
-    local row = math.floor(frameIndex / 8)
-    local col = frameIndex - row * 8
 
-    local l = col / 8
-    local r = (col + 1) / 8
-    local t = row / 8
-    local b = (row + 1) / 8
+    -- Runs every frame now (see IconOnUpdate), so only call into the client
+    -- when the sprite frame actually changes: at most 64 times per aura.
+    if icon._fruitplatesSwipeIndex ~= frameIndex then
+        icon._fruitplatesSwipeIndex = frameIndex
+        local row = math.floor(frameIndex / 8)
+        local col = frameIndex - row * 8
 
-    icon.Swipe:SetTexCoord(r, l, t, b)
-    icon.Swipe:SetAlpha(tonumber(db.swipeAlpha) or 0.55)
-    icon.Swipe:Show()
+        local l = col / 8
+        local r = (col + 1) / 8
+        local t = row / 8
+        local b = (row + 1) / 8
+
+        icon.Swipe:SetTexCoord(r, l, t, b)
+    end
+
+    local alpha = tonumber(db.swipeAlpha) or 0.55
+    if icon._fruitplatesSwipeAlpha ~= alpha then
+        icon._fruitplatesSwipeAlpha = alpha
+        icon.Swipe:SetAlpha(alpha)
+    end
+
+    if not icon.Swipe:IsShown() then icon.Swipe:Show() end
 end
 
 local function IconOnUpdate(self, elapsed)
     if not self.expiration or self.expiration <= 0 then return end
+
+    -- The swipe used to share the text's 0.07s throttle, so it animated at
+    -- 14 frames a second. Its spritesheet has 64 steps: a 2-second stun needs
+    -- 32 of them a second, so short crowd control visibly stuttered. The swipe
+    -- now follows every frame; UpdateAuraSwipe only calls the client when the
+    -- sprite changes. Text and expiry keep the cheaper cadence.
+    local remaining = self.expiration - GetTime()
+    local db = self._fruitplatesAuraDB or NP.db and NP.db.auras or {}
+    if remaining > 0 then
+        UpdateAuraSwipe(self, remaining, db)
+    end
+
     self.elapsed = (self.elapsed or 0) + elapsed
     if self.elapsed < 0.07 then return end
     self.elapsed = 0
 
-    local remaining = self.expiration - GetTime()
     if remaining <= 0 then
         self:Hide()
         local container = self:GetParent()
@@ -384,16 +432,21 @@ local function IconOnUpdate(self, elapsed)
         return
     end
 
-    local db = self._fruitplatesAuraDB or NP.db and NP.db.auras or {}
-    UpdateAuraSwipe(self, remaining, db)
-
     if db.showDuration ~= false and self.Duration then
-        self.Duration:SetText(FormatTime(remaining, db.showDecimals ~= false))
+        -- SetText re-shapes the font string, which is far more expensive than
+        -- the comparison. Without decimals the text is identical for a whole
+        -- second, so this used to re-shape it fourteen times per icon for no
+        -- change at all.
+        SetDurationText(self, FormatTime(remaining, db.showDecimals ~= false))
         if db.colorTransition ~= false then
-            self.Duration:SetTextColor(TimeColor(remaining))
+            SetDurationColor(self, TimeColor(remaining))
         end
     end
 end
+
+-- Exposed for /fp cpu, which needs the exact function object the client runs.
+FP.ProfileTargets = FP.ProfileTargets or {}
+FP.ProfileTargets.auraTimers = IconOnUpdate
 
 local function ConstructIcon(parent)
     local icon = CreateFrame("Frame", nil, parent)
@@ -423,7 +476,7 @@ local function ConstructIcon(parent)
         self.expiration = nil
         self.duration = nil
         self.elapsed = nil
-        self.Duration:SetText("")
+        SetDurationText(self, "")
         self.Count:SetText("")
         self._fruitplatesAuraDB = nil
         if self.Swipe then self.Swipe:Hide() end
@@ -820,7 +873,7 @@ local function ConfigurePriorityText(icon, slotDB, db)
     ApplyIconFont(icon, "Count", "_fruitplatesStackFontKey", slotDB.stackSize or db.stackSize or 10, "OUTLINE")
     icon.Duration:ClearAllPoints()
     icon.Duration:SetPoint(slotDB.textAnchor or "CENTER", icon, slotDB.textAnchor or "CENTER", tonumber(slotDB.textX) or 0, tonumber(slotDB.textY) or 0)
-    icon.Duration:SetTextColor(1, 1, 1, 1)
+    SetDurationColor(icon, 1, 1, 1)
     icon.Count:ClearAllPoints()
     icon.Count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -1, 1)
 end
@@ -843,7 +896,7 @@ local function ApplyRecordToIcon(icon, record, db, size, slotDB)
         icon.Count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -1, 1)
     end
 
-    icon.Duration:SetText("")
+    SetDurationText(icon, "")
     icon.Count:SetText("")
     icon.type = record.type
     icon.duration = record.duration
@@ -854,8 +907,8 @@ local function ApplyRecordToIcon(icon, record, db, size, slotDB)
     if db.showDuration ~= false and record.expiration and record.expiration > 0 then
         local remaining = record.expiration - GetTime()
         if remaining > 0 then
-            icon.Duration:SetText(FormatTime(remaining, db.showDecimals ~= false))
-            if db.colorTransition ~= false then icon.Duration:SetTextColor(TimeColor(remaining)) end
+            SetDurationText(icon, FormatTime(remaining, db.showDecimals ~= false))
+            if db.colorTransition ~= false then SetDurationColor(icon, TimeColor(remaining)) end
         end
     end
     if db.showStacks ~= false and record.count and record.count > 1 then
@@ -886,6 +939,10 @@ local function ApplyPriorityHighlight(icon, highlight, db)
         color = {1, 0.60, 0, 1}
     elseif highlight == 5 then
         color = {0, 0.35, 1, 1}
+    elseif highlight == 6 then
+        -- Weaker snare: a washed-out version of the blue used for full ones, so
+        -- it reads as "same family, less severe" at a glance.
+        color = {0.35, 0.75, 0.85, 1}
     end
     if color then FP:SetBorderColor(icon, color[1], color[2], color[3], color[4]) end
 end

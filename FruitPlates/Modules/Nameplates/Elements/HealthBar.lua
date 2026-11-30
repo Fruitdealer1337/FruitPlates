@@ -35,12 +35,36 @@ function NP:GetLayoutUnitDB(frame)
     return layoutType and self.db and self.db.units and self.db.units[layoutType] or nil, layoutType
 end
 
+local debugprofilestop = debugprofilestop
+
 function NP:Update_HealthOnValueChanged()
+    local perf = NP.Perf
+    local profiling = perf and perf.enabled and debugprofilestop
+    local t0
+    if profiling then
+        t0 = debugprofilestop()
+        perf.counters.healthHookCalls = (perf.counters.healthHookCalls or 0) + 1
+    end
+
     local parent = self:GetParent()
     local frame = parent and parent.UnitFrame
     if frame and frame.UnitType then
-        NP:Update_Health(frame)
-        NP:Update_HealthColor(frame)
+        -- The client can fire this on every native bar on every frame, and it
+        -- runs outside the addon's own update loop so nothing was throttling it.
+        -- Update_Health caches the value it pushed, but Update_HealthColor
+        -- re-resolves the whole colour every call, so bail before both when the
+        -- native bar has not actually moved.
+        local value = self.GetValue and self:GetValue()
+        local health = frame.Health
+        if not (health and value and health._fruitplatesHealthValue == value) then
+            if profiling then perf.counters.healthHookWork = (perf.counters.healthHookWork or 0) + 1 end
+            NP:Update_Health(frame)
+            NP:Update_HealthColor(frame)
+        end
+    end
+
+    if profiling then
+        perf.times.healthHook = (perf.times.healthHook or 0) + (debugprofilestop() - t0)
     end
 end
 
@@ -117,10 +141,26 @@ function NP:Update_Health(frame)
     local layoutDB = self:GetLayoutUnitDB(frame)
     local textDB = layoutDB and layoutDB.health and layoutDB.health.text
     if textDB and textDB.enable then
-        local text = FP:GetFormattedText(textDB.format, health, maxHealth)
-        if frame.Health.Text._fruitplatesText ~= text then
-            frame.Health.Text:SetText(text)
-            frame.Health.Text._fruitplatesText = text
+        local label = frame.Health.Text
+
+        -- GetFormattedText goes through string.format, which allocates a fresh
+        -- string on every call. This ran once per plate per frame even when
+        -- nobody took damage, so a crowded zone was churning thousands of
+        -- throwaway strings a second straight into the GC. Build it only when
+        -- one of its inputs moved.
+        if label._fruitplatesTextHealth ~= health
+            or label._fruitplatesTextMax ~= maxHealth
+            or label._fruitplatesTextFormat ~= textDB.format then
+
+            label._fruitplatesTextHealth = health
+            label._fruitplatesTextMax = maxHealth
+            label._fruitplatesTextFormat = textDB.format
+
+            local text = FP:GetFormattedText(textDB.format, health, maxHealth)
+            if label._fruitplatesText ~= text then
+                label:SetText(text)
+                label._fruitplatesText = text
+            end
         end
     end
 end
@@ -164,11 +204,6 @@ ApplyHealthOutline = function(healthBar, db)
     local c = outline.color or {r = 0, g = 0, b = 0}
     local r, g, b = c.r or 0, c.g or 0, c.b or 0
 
-    if healthBar.OutlineTop.SetDrawLayer then healthBar.OutlineTop:SetDrawLayer("OVERLAY", 2) end
-    if healthBar.OutlineBottom.SetDrawLayer then healthBar.OutlineBottom:SetDrawLayer("OVERLAY", 2) end
-    if healthBar.OutlineLeft.SetDrawLayer then healthBar.OutlineLeft:SetDrawLayer("OVERLAY", 2) end
-    if healthBar.OutlineRight.SetDrawLayer then healthBar.OutlineRight:SetDrawLayer("OVERLAY", 2) end
-
     local growth = outline.growth or "IN"
     local outward = growth == "OUT"
     if healthBar._fruitplatesOutlineT == t
@@ -178,6 +213,14 @@ ApplyHealthOutline = function(healthBar, db)
         and healthBar._fruitplatesOutlineGrowth == growth then
         return
     end
+
+    -- Moved below the cache check: nothing else touches these layers, so on a
+    -- hit they are already right and this was four wasted calls every refresh.
+    if healthBar.OutlineTop.SetDrawLayer then healthBar.OutlineTop:SetDrawLayer("OVERLAY", 2) end
+    if healthBar.OutlineBottom.SetDrawLayer then healthBar.OutlineBottom:SetDrawLayer("OVERLAY", 2) end
+    if healthBar.OutlineLeft.SetDrawLayer then healthBar.OutlineLeft:SetDrawLayer("OVERLAY", 2) end
+    if healthBar.OutlineRight.SetDrawLayer then healthBar.OutlineRight:SetDrawLayer("OVERLAY", 2) end
+
     healthBar._fruitplatesOutlineT = t
     healthBar._fruitplatesOutlineR = r
     healthBar._fruitplatesOutlineG = g

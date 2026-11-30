@@ -116,6 +116,8 @@ FP.Defaults = {
 				["enemy"] = false,
 			},
 			["hitboxPadding"] = 4,
+			["hitboxHeight"] = 28,
+			["updateDivisor"] = 2,
 			["showFriendlyCombat"] = "NONE",
 			["smoothbars"] = false,
 			["castbarMode"] = "ENEMY",

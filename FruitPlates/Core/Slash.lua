@@ -24,6 +24,18 @@ function FP:InitializeSlash()
                 for _ in pairs(NP.VisiblePlates) do visible = visible + 1 end
             end
             FP:Print("created:", created, "visible:", visible)
+        elseif msg == "cpu" or string.find(msg, "^cpu%s") then
+            if NP and NP.CpuProfileCommand then
+                NP:CpuProfileCommand(string.match(msg, "^cpu%s+(%S+)"))
+            else
+                FP:Print("nameplate module is not loaded yet")
+            end
+        elseif msg == "perfdeep" then
+            if NP and NP.TogglePerfDeep then
+                NP:TogglePerfDeep()
+            else
+                FP:Print("nameplate performance counters are not available yet")
+            end
         elseif msg == "perf" then
             if NP and NP.TogglePerf then
                 NP:TogglePerf()
@@ -34,7 +46,7 @@ function FP:InitializeSlash()
             FruitPlatesDB = nil
             ReloadUI()
         else
-            FP:Print("commands: /fp, /fp config, /fp debug, /fp rescan, /fp count, /fp perf, /fp reset")
+            FP:Print("commands: /fp, /fp config, /fp debug, /fp rescan, /fp count, /fp perf, /fp perfdeep, /fp cpu, /fp reset")
         end
     end
 end

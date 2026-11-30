@@ -78,6 +78,12 @@ local HIGHLIGHT_MODES = {
     {label = "Class Icon Only", value = "ICON"},
 }
 
+local PLATE_UPDATE_RATES = {
+    {label = "Every frame", value = 1},
+    {label = "Every 2nd frame", value = 2},
+    {label = "Every 3rd frame", value = 3},
+}
+
 local MOUSEOVER_HIGHLIGHT_MODES = {
     {label = "Blizzard Highlight", value = "BLIZZARD"},
     {label = "Selection Box", value = "BOX"},
@@ -995,11 +1001,19 @@ function Config:BuildGeneral()
         function() return tonumber(FP.db.nameplates.hitboxPadding) or 4 end,
         function(v) FP.db.nameplates.hitboxPadding = v end)
 
-    self:CreateDescription(p, "FruitPlates is heavily focused on the |cff36f0b0arena environment|r. Most features rely on trusted unit tokens: arena1-5, arenapets, target, focus, and party/raid members. Due to 3.3.5a client limitations, open-world detection is more limited and usually depends on target, focus, mouseover, or party/raid data.", 22, -422, 560, 11)
+    self:CreateSlider(p, "Plate Hit Height", "Empty click area below each plate. Lower it to reach plates stacked underneath.", 300, -342, 4, 40, 1,
+        function() return tonumber(FP.db.nameplates.hitboxHeight) or 28 end,
+        function(v) FP.db.nameplates.hitboxHeight = v end)
 
-    self:CreateDescription(p, "|cffff4444IMPORTANT!!!|r FruitPlates is still in an early public testing stage. Bugs may happen during heavy gameplay or testing, so please report them properly if you find any. Every effort has been made to keep the addon optimized and lightweight. Future builds and updates will be posted in my GitHub repo.", 22, -550, 560, 11)
+    self:CreateDropdown(p, "Plate Update Rate", nil, 24, -422, 210, PLATE_UPDATE_RATES,
+        function() return tonumber(FP.db.nameplates.updateDivisor) or 2 end,
+        function(v) FP.db.nameplates.updateDivisor = tonumber(v) or 2 end)
 
-    p:SetHeight(780)
+    self:CreateDescription(p, "FruitPlates is heavily focused on the |cff36f0b0arena environment|r. Most features rely on trusted unit tokens: arena1-5, arenapets, target, focus, and party/raid members. Due to 3.3.5a client limitations, open-world detection is more limited and usually depends on target, focus, mouseover, or party/raid data.", 22, -502, 560, 11)
+
+    self:CreateDescription(p, "|cffff4444IMPORTANT!!!|r FruitPlates is still in an early public testing stage. Bugs may happen during heavy gameplay or testing, so please report them properly if you find any. Every effort has been made to keep the addon optimized and lightweight. Future builds and updates will be posted in my GitHub repo.", 22, -630, 560, 11)
+
+    p:SetHeight(860)
 end
 
 

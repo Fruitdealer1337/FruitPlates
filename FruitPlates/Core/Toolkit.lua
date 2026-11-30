@@ -95,7 +95,13 @@ function FP:WipeObject(object)
     -- Keep the original texture/text data on Blizzard regions.
     -- Some 3.3.5a nameplate libs still read those paths to identify plates,
     -- so we only hide native pieces instead of blanking them out.
-    local objectType = object.GetObjectType and object:GetObjectType()
+    -- Cached: WipeObject runs several times per plate per frame and a widget's
+    -- type cannot change, so this was a wasted C call on every one of them.
+    local objectType = object._fruitplatesObjectType
+    if objectType == nil then
+        objectType = (object.GetObjectType and object:GetObjectType()) or false
+        object._fruitplatesObjectType = objectType
+    end
 
     if object.SetAlpha and (not object.GetAlpha or object:GetAlpha() ~= 0) then
         object:SetAlpha(0)

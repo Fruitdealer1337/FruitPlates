@@ -45,6 +45,10 @@ local function GlowOnUpdate(self, elapsed)
     end
 end
 
+-- Exposed for /fp cpu, which needs the exact function object the client runs.
+FP.ProfileTargets = FP.ProfileTargets or {}
+FP.ProfileTargets.auraGlow = GlowOnUpdate
+
 function FP:CreateAuraGlow(icon)
     if not icon or icon.Glow then return icon and icon.Glow end
 

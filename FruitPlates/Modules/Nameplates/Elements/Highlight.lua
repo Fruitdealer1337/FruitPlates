@@ -67,6 +67,26 @@ local function CursorDistanceToPlate(frame, rawX, rawY)
     local x, y = rawX / scale, rawY / scale
     if x < left or x > right or y < bottom or y > top then return nil end
 
+    -- Aim at the visible healthbar, not at the middle of the clickable box. The
+    -- box carries a tall empty tail below the plate, so its centre sits well
+    -- under the bar and is not where the player is pointing.
+    -- Checked inline rather than through RegionVisible: that local is declared
+    -- further down the file, so it is not in scope up here.
+    local health = frame.Health
+    if health and health.IsShown and health:IsShown() and health.GetLeft then
+        local hLeft, hRight = health:GetLeft(), health:GetRight()
+        local hTop, hBottom = health:GetTop(), health:GetBottom()
+        if hLeft and hRight and hTop and hBottom then
+            local hScale = health.GetEffectiveScale and health:GetEffectiveScale() or scale
+            if not hScale or hScale <= 0 then hScale = scale end
+
+            local hx, hy = rawX / hScale, rawY / hScale
+            local dx = hx - (hLeft + hRight) * 0.5
+            local dy = hy - (hTop + hBottom) * 0.5
+            return dx * dx + dy * dy
+        end
+    end
+
     local dx = x - (left + right) * 0.5
     local dy = y - (top + bottom) * 0.5
     return dx * dx + dy * dy
@@ -85,23 +105,27 @@ local function ResolveHoverFrame(module)
         return nil
     end
 
+    -- Cheap pass first. The client marks exactly one plate, and since the
+    -- sensor is muted rather than hidden it is readable on essentially every
+    -- frame, so the geometry pass below -- roughly ten rect queries per plate --
+    -- almost never has to run at all.
+    for frame in pairs(plates) do
+        if IsHoverCandidate(frame) and HasNativeHoverProof(frame) then
+            hoverFrame = frame
+            hoverHeldUntil = now + HOVER_HOLD
+            return frame
+        end
+    end
+
     local rawX, rawY
     if GetCursorPosition then rawX, rawY = GetCursorPosition() end
 
-    local nativeBest, nativeBestDist
     local boxBest, boxBestDist
     local keepPrevious = false
 
     for frame in pairs(plates) do
         if IsHoverCandidate(frame) then
             local dist = rawX and CursorDistanceToPlate(frame, rawX, rawY) or nil
-
-            if HasNativeHoverProof(frame) then
-                if not nativeBest or (dist and (not nativeBestDist or dist < nativeBestDist)) then
-                    nativeBest, nativeBestDist = frame, dist
-                end
-            end
-
             if dist then
                 if not boxBest or dist < boxBestDist then
                     boxBest, boxBestDist = frame, dist
@@ -111,10 +135,7 @@ local function ResolveHoverFrame(module)
         end
     end
 
-    if nativeBest then
-        hoverFrame = nativeBest
-        hoverHeldUntil = now + HOVER_HOLD
-    elseif keepPrevious and now < hoverHeldUntil then
+    if keepPrevious and now < hoverHeldUntil then
         -- Proof blinked out for a frame or two. Ride it out instead of
         -- flickering to a neighbour, but only for HOVER_HOLD: holding
         -- indefinitely is what makes the highlight stick to the wrong plate

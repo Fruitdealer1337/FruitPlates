@@ -58,6 +58,28 @@ local function HideNativeCastBarParts(frame)
     FP:WipeObject(frame.oldCastBarBorder)
 end
 
+-- Most plates are not casting on most frames, and the idle branches of
+-- Update_CastBar used to re-run the whole teardown on every one of them: about
+-- fifteen C calls per plate per frame to park a bar that was already parked.
+-- The native pieces are swept by HideNativePlateParts every 0.15s anyway, so
+-- re-asserting them here at full frame rate was redundant on top of that.
+local CASTBAR_IDLE_SWEEP = 0.2
+
+local function ParkCastBar(frame, castBar)
+    local now = GetTime()
+    if not castBar._fruitplatesNextIdleSweep or now >= castBar._fruitplatesNextIdleSweep then
+        castBar._fruitplatesNextIdleSweep = now + CASTBAR_IDLE_SWEEP
+        HideNativeCastBarParts(frame)
+    end
+
+    -- Derived rather than flagged, so it cannot fall out of sync with whoever
+    -- shows the bar.
+    if castBar:IsShown() or castBar.casting or castBar.channeling then
+        ResetCast(castBar)
+        castBar:Hide()
+    end
+end
+
 local function HasProtectedCastAura(unit)
     if not unit or not UnitExists(unit) then return false end
 
@@ -83,6 +105,20 @@ local function FormatTime(value)
     value = tonumber(value) or 0
     if value < 0 then value = 0 end
     return string.format("%.1f", value)
+end
+
+-- The cast timer used to call SetText on every frame of every visible cast, but
+-- at one decimal the text only changes ten times a second: the other five
+-- frames in six re-shaped the font string to draw the same characters. Every
+-- writer of the timer goes through here, so the memo can never disagree with
+-- what the font string is actually showing.
+local function SetCastTime(castBar, text)
+    local label = castBar and castBar.Time
+    if not label then return end
+    if label._fruitplatesText ~= text then
+        label._fruitplatesText = text
+        label:SetText(text)
+    end
 end
 
 
@@ -219,7 +255,7 @@ function NP:Update_CastBarOnUpdate(elapsed)
                 self:Hide()
                 return
             end
-            self.Time:SetText(FormatTime((self.max or 0) - (self.value or 0)))
+            SetCastTime(self, FormatTime((self.max or 0) - (self.value or 0)))
         else
             self.value = (self.value or 0) - elapsed
             if self.value <= 0 then
@@ -227,7 +263,7 @@ function NP:Update_CastBarOnUpdate(elapsed)
                 self:Hide()
                 return
             end
-            self.Time:SetText(FormatTime(self.value))
+            SetCastTime(self, FormatTime(self.value))
         end
 
         self:SetValue(self.value or 0)
@@ -322,8 +358,7 @@ function NP:BeginCastHold(castBar, state, db)
         castBar.Name:SetText("")
     end
 
-    castBar.Time:SetText("")
-
+    SetCastTime(castBar, "")
     -- Interrupted casts keep the colored hold bar/state text, but the spell icon
     -- disappears immediately. Canceled/protected/live behavior is unchanged.
     if state == "INTERRUPTED" and castBar.Icon then
@@ -400,26 +435,20 @@ function NP:Update_CastBar(frame, event, unit)
 
     local db = GetCastBarDBForFrame(self.db, frame)
     if not CastBarAllowedByMode(self.db, frame.UnitType) or not db or not db.enable or not frame.Health or not frame.Health:IsShown() then
-        HideNativeCastBarParts(frame)
-        ResetCast(castBar)
-        castBar:Hide()
+        ParkCastBar(frame, castBar)
         return
     end
 
     unit = unit or frame.unit or frame.castbarUnit
 
     if IsPetUnitType(frame.UnitType) and not PetCastBarAllowed(self.db, frame, unit) then
-        HideNativeCastBarParts(frame)
-        ResetCast(castBar)
-        castBar:Hide()
+        ParkCastBar(frame, castBar)
         return
     end
 
     if not unit or not UnitExists(unit) then
         if not castBar.holdTime or castBar.holdTime <= 0 then
-            HideNativeCastBarParts(frame)
-            ResetCast(castBar)
-            castBar:Hide()
+            ParkCastBar(frame, castBar)
         end
         return
     end
@@ -505,8 +534,7 @@ function NP:Update_CastBar(frame, event, unit)
         castBar.Name:Show()
     end
 
-    castBar.Time:SetText(FormatTime(channeling and castBar.value or (castBar.max - castBar.value)))
-
+    SetCastTime(castBar, FormatTime(channeling and castBar.value or (castBar.max - castBar.value)))
     if texture then
         castBar.Icon.texture:SetTexture(texture)
     elseif frame.oldCastBar and frame.oldCastBar.Icon and frame.oldCastBar.Icon.GetTexture then
@@ -591,8 +619,7 @@ local function BeginTestCast(self, frame, keepTimer)
         castBar.Name:Show()
     end
 
-    castBar.Time:SetText(FormatTime(CASTBAR_TEST_CAST_TIME))
-
+    SetCastTime(castBar, FormatTime(CASTBAR_TEST_CAST_TIME))
     if castBar.Icon and castBar.Icon.texture then
         castBar.Icon.texture:SetTexture(CASTBAR_TEST_ICON)
     end
@@ -651,7 +678,7 @@ function NP:UpdateCastBarTestBar(castBar, elapsed)
         castBar.casting = nil
         castBar.value = 0
         castBar:SetValue(0)
-        castBar.Time:SetText(FormatTime(CASTBAR_TEST_CAST_TIME))
+        SetCastTime(castBar, FormatTime(CASTBAR_TEST_CAST_TIME))
         if castBar.Spark then castBar.Spark:Hide() end
         castBar._fruitplatesCastBarTestPause = CASTBAR_TEST_PAUSE
         castBar:Show()
@@ -660,8 +687,7 @@ function NP:UpdateCastBarTestBar(castBar, elapsed)
 
     castBar:SetMinMaxValues(0, castBar.max or CASTBAR_TEST_CAST_TIME)
     castBar:SetValue(castBar.value or 0)
-    castBar.Time:SetText(FormatTime((castBar.max or CASTBAR_TEST_CAST_TIME) - (castBar.value or 0)))
-
+    SetCastTime(castBar, FormatTime((castBar.max or CASTBAR_TEST_CAST_TIME) - (castBar.value or 0)))
     if db.hideSpellName then
         castBar.Name:SetText("")
         castBar.Name:Hide()

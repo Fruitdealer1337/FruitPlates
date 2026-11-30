@@ -46,7 +46,12 @@ NP.ArenaCastbarUnitToName = NP.ArenaCastbarUnitToName or {}
 NP.ArenaPlayerNameToUnit = NP.ArenaPlayerNameToUnit or {}
 NP.ArenaPetNameToUnit = NP.ArenaPetNameToUnit or {}
 NP.ArenaCastbarLastUpdate = 0
-NP.Perf = NP.Perf or {enabled = false, counters = {}, lastCounters = {}, lastTime = 0, visible = 0, nativeProbes = 0}
+NP.Perf = NP.Perf or {enabled = false, counters = {}, lastCounters = {}, lastTime = 0, visible = 0, nativeProbes = 0,
+    times = {}, lastTimes = {}, frames = 0, lastFrames = 0, worst = 0, lastWorst = 0}
+
+-- Millisecond wall clock. Counting events tells you what runs; only this tells
+-- you what it costs, and a frame budget is the only unit that maps onto FPS.
+local debugprofilestop = debugprofilestop
 
 local lastChildren = 0
 local hasTarget = false
@@ -58,13 +63,87 @@ local HEAVY_UPDATES_PER_FRAME = 5
 local MOUSEOVER_PROBE_DURATION = 0.14
 local MOUSEOVER_PROBE_INTERVAL = 0.015
 local NATIVE_HIDE_INTERVAL = 0.15
+
+-- Light-path frame skipping. A time-based interval cannot work here: the frame
+-- grid quantises it, so at 60fps an interval of 1/45s lands on every second
+-- frame and silently delivers 30Hz, and a small per-plate time offset is far
+-- below one frame so every plate still collapses onto the same frames. Counting
+-- frames instead is exact, and offsetting by plateID spreads the plates evenly
+-- across the skipped frames so the load is flat rather than spiking.
+-- The client marks the target plate by keeping it at full alpha and dimming the
+-- rest, and IsNativeTargetNPCPlate reads that back as physical proof of which
+-- plate is the target. But the addon also has to cancel that dimming, because
+-- the plate is our parent and its alpha multiplies into everything we draw --
+-- and overwriting it destroys the very signal being read. The result was that a
+-- plate could read back the addon's own write and be mistaken for the target,
+-- which is what makes same-named mobs flicker between target and non-target
+-- styling while you hold a target.
+--
+-- Writing a sentinel instead of a flat 1 keeps the two apart. It is a value the
+-- client never writes and is 1% off full, so it is invisible, but reading it
+-- back means "nothing has happened since we wrote" rather than "this is the
+-- target". Anything else is genuinely the client talking.
+local NATIVE_PLATE_ALPHA = 0.99
+local NATIVE_ALPHA_EPSILON = 0.002
+
+-- /fp cpu measurement window. Frames are counted by our own driver so the
+-- report can turn the client's cumulative milliseconds into a per-frame cost.
+local cpuProfile = {active = false, frames = 0, start = 0}
+
+local lightUpdateDivisor = 2
+local lightFrameCounter = 0
+local perfDeep = false
 local AURA_UNITS_PER_FRAME = 2
 
 -- Mirror Images inherit the mage name. Keep this guard narrow:
 -- arena Mage name, duplicate visible plates, and low visible max HP only.
 local MIRROR_IMAGE_MAX_HEALTH_THRESHOLD = 10000
 
+local math_ceil = math.ceil
+
+-- Every consumer of frame.UnitReaction in the addon asks exactly one of three
+-- questions: "== 4" (neutral), "< 4" (hostile) or "> 4" (friendly). Nothing
+-- tells 5 from 8 or 2 from 3. The two classifiers disagree on those values all
+-- the time: GetUnitInfo reads the native bar colour and returns synthetic ones
+-- (3 for any enemy player, 5 for anything friendly), while a unit token gives
+-- the real UnitReaction (2 for a hostile player, 6-8 for a friendly NPC you are
+-- honored-to-exalted with -- every guard in Dalaran). Comparing the raw value
+-- turned that invisible difference into a full reclassify, over and over.
+local function ReactionBucket(reaction)
+    if not reaction then return nil end
+    if reaction == 4 then return 0 end
+    if reaction < 4 then return -1 end
+    return 1
+end
+
+-- Circuit breaker for the heavy path's reclassify. A genuine change (a mob
+-- turning hostile, a late token) still goes through at once; what cannot happen
+-- any more is two classifiers handing a plate back and forth every tick.
+local RECLASSIFY_COOLDOWN = 1.0
+
 local heavyUpdatesThisFrame = 0
+
+-- A flat five heavy slots per frame is not a smoothing budget once there are
+-- more than a handful of plates, it is a hard cap. Nineteen plates wanting the
+-- 0.05s interval need about eight slots per frame at 50fps, so the surplus
+-- queues and auras, names and identity work end up refreshing a few times a
+-- second instead of twenty. Sized from what the plates on screen actually need,
+-- so it grows with the crowd and with the frame time instead of silently
+-- throttling. It only raises the ceiling: nothing runs unless it is due.
+local heavyBudgetThisFrame = HEAVY_UPDATES_PER_FRAME
+local HEAVY_BUDGET_CEILING = 12
+
+-- Per-plate heavy interval actually used this frame. When the crowd needs more
+-- slots than the ceiling allows, a fixed interval does not just slow things
+-- down, it starves: plates are served in pairs() order, which is fixed, so the
+-- ones at the front come due again before the ones at the back are ever
+-- reached, and the back of the list never refreshes at all. Stretching the
+-- interval to what the budget can actually serve makes demand match supply,
+-- so every plate gets its turn.
+local heavyIntervalThisFrame = HEAVY_UPDATE_INTERVAL
+local shownPlates = 0
+local shownPlatesLast = 0
+local lastUpdateAt = 0
 
 local function ClearTable(tbl)
     if wipe then return wipe(tbl) end
@@ -101,6 +180,64 @@ local function SetHeightIfChanged(object, height)
     end
 end
 
+-- Vertical padding the plate's clickable box has always carried below the
+-- visible content. Kept as the reference point so the compensation below knows
+-- how far the layout has moved from the shipped behaviour.
+local HIT_HEIGHT_BASELINE = 28
+
+-- Which edges of the plate move when it is resized depends on how the client
+-- anchors it, which is not documented and differs between 3.3.5a cores. Ask the
+-- frame first; probe it only if it will not say.
+local plateAnchorFactor
+
+local function GetPlateAnchorFactor(plate)
+    if plateAnchorFactor then return plateAnchorFactor end
+    if not plate or not plate.GetHeight then return nil end
+
+    local point = plate.GetPoint and plate:GetPoint()
+    if type(point) == "string" then
+        if string.find(point, "^TOP") then
+            plateAnchorFactor = 0
+        elseif string.find(point, "^BOTTOM") then
+            plateAnchorFactor = 1
+        else
+            plateAnchorFactor = 0.5
+        end
+        return plateAnchorFactor
+    end
+
+    -- Nudge the height and measure how far the top edge travelled. This happens
+    -- inside a single frame, so nothing is drawn in between.
+    local height = plate:GetHeight()
+    local before = plate.GetTop and plate:GetTop()
+    if not height or not before or height <= 1 then return nil end
+
+    plate:SetHeight(height + 10)
+    local after = plate:GetTop()
+    plate:SetHeight(height)
+    if not after then return nil end
+
+    local factor = (after - before) / 10
+    if factor < 0 then factor = 0 end
+    if factor > 1 then factor = 1 end
+    plateAnchorFactor = factor
+    return factor
+end
+
+local function ApplyPlateOffset(unitFrame, plate, shift)
+    if not unitFrame or not plate then return end
+    if unitFrame._fruitplatesTopShift == shift then return end
+    unitFrame._fruitplatesTopShift = shift
+
+    unitFrame:ClearAllPoints()
+    if shift == 0 then
+        unitFrame:SetAllPoints(plate)
+    else
+        unitFrame:SetPoint("TOPLEFT", plate, "TOPLEFT", 0, shift)
+        unitFrame:SetPoint("BOTTOMRIGHT", plate, "BOTTOMRIGHT", 0, shift)
+    end
+end
+
 local function SetFrameLevelIfChanged(object, level)
     if object and object.SetFrameLevel and object._fruitplatesFrameLevel ~= level then
         object:SetFrameLevel(level)
@@ -127,6 +264,25 @@ function NP:BumpPerf(key, amount)
     perf.counters[key] = (perf.counters[key] or 0) + (amount or 1)
 end
 
+-- Records which classification a plate was flipped from and to. Only builds the
+-- key while profiling, so it costs nothing in normal play.
+function NP:NoteReclassify(frame, newType, newReaction)
+    self:BumpPerf("reclassifies")
+    local perf = self.Perf
+    if not perf or not perf.enabled then return end
+
+    perf.transitions = perf.transitions or {}
+    local key = tostring(frame.UnitType) .. "/" .. tostring(frame.UnitReaction)
+        .. ">" .. tostring(newType) .. "/" .. tostring(newReaction)
+    perf.transitions[key] = (perf.transitions[key] or 0) + 1
+end
+
+function NP:AddPerfTime(key, ms)
+    local perf = self.Perf
+    if not perf or not perf.enabled then return end
+    perf.times[key] = (perf.times[key] or 0) + ms
+end
+
 function NP:UpdatePerfSnapshot(force)
     local perf = self.Perf
     if not perf or not perf.enabled then return end
@@ -134,28 +290,265 @@ function NP:UpdatePerfSnapshot(force)
     local now = GetTime()
     if not force and now - (perf.lastTime or 0) < 1 then return end
 
+    local elapsed = now - (perf.lastTime or now)
+    if elapsed <= 0 then elapsed = 1 end
+
+    -- Everything also goes into session totals. The report used to print only
+    -- the last one-second window, so a 15-second measurement showed one second
+    -- of it, and rare events such as a reclassify could fall outside it.
+    local session = perf.session
+    if session then
+        for k, v in pairs(perf.counters) do session.counters[k] = (session.counters[k] or 0) + v end
+        for k, v in pairs(perf.times) do session.times[k] = (session.times[k] or 0) + v end
+        if perf.transitions then
+            for k, v in pairs(perf.transitions) do session.transitions[k] = (session.transitions[k] or 0) + v end
+        end
+        session.frames = session.frames + (perf.frames or 0)
+        if (perf.worst or 0) > session.worst then session.worst = perf.worst end
+    end
+
+    -- Stored per second. They used to be stored as raw counts, which only
+    -- matched their "/s" label when the window happened to be one second; the
+    -- forced snapshot on the second /fp perf closes a window of anywhere from
+    -- zero to one second, so the printed rates could be off by any factor.
     ClearTable(perf.lastCounters)
     for k, v in pairs(perf.counters) do
-        perf.lastCounters[k] = v
+        perf.lastCounters[k] = v / elapsed
         perf.counters[k] = nil
     end
+    perf.lastWindow = elapsed
+
+    -- Stored per frame, which is the number that matters: it is what gets added
+    -- to the frame the client would otherwise have finished without us.
+    local frames = perf.frames
+    if frames < 1 then frames = 1 end
+    ClearTable(perf.lastTimes)
+    for k, v in pairs(perf.times) do
+        perf.lastTimes[k] = v / frames
+        perf.times[k] = nil
+    end
+
+    perf.lastTransitions = perf.lastTransitions or {}
+    ClearTable(perf.lastTransitions)
+    if perf.transitions then
+        for k, v in pairs(perf.transitions) do
+            perf.lastTransitions[k] = v / elapsed
+            perf.transitions[k] = nil
+        end
+    end
+
+    perf.lastFrames = perf.frames / elapsed
+    perf.lastWorst = perf.worst
+    perf.frames = 0
+    perf.worst = 0
     perf.lastTime = now
+end
+
+local function Ms(value)
+    return string.format("%.2f", value or 0)
+end
+
+local function Rate(value)
+    return string.format("%.0f", value or 0)
+end
+
+local function SumPrefix(tbl, prefix)
+    local total = 0
+    local n = #prefix
+    for k, v in pairs(tbl) do
+        if type(k) == "string" and string.sub(k, 1, n) == prefix then total = total + v end
+    end
+    return total
 end
 
 function NP:PrintPerfSnapshot()
     local perf = self.Perf
     if not perf then return end
+
+    -- Close the open window so it lands in the session, then report the whole
+    -- session: times per frame, counters and transitions per second.
     self:UpdatePerfSnapshot(true)
-    FP:Print(
-        "perf",
-        "visible:", perf.visible or 0,
-        "updates/s:", perf.lastCounters.visibleUpdates or 0,
-        "scans/s:", perf.lastCounters.scanCalls or 0,
-        "probes:", perf.nativeProbes or 0,
-        "full/s:", perf.lastCounters.fullUpdates or 0,
-        "healthcfg/s:", perf.lastCounters.configureHealthBar or 0,
-        "nativehide/s:", perf.lastCounters.hideNativeParts or 0
-    )
+    local session = perf.session
+    if not session or session.frames < 1 then
+        FP:Print("perf: not enough frames measured yet")
+        return
+    end
+
+    local span = GetTime() - session.start
+    if span <= 0 then span = 1 end
+
+    local t, c, transitions = {}, {}, {}
+    for k, v in pairs(session.times) do t[k] = v / session.frames end
+    for k, v in pairs(session.counters) do c[k] = v / span end
+    for k, v in pairs(session.transitions) do transitions[k] = v / span end
+    local fps = session.frames / span
+
+    local created = 0
+    for _ in pairs(self.CreatedPlates or {}) do created = created + 1 end
+
+    -- Everything FruitPlates ran in Lua during the average frame: the update
+    -- loop, plate show/hide hooks fired by the client, and event handlers.
+    -- Inner shows are already inside the update loop, so they are not added.
+    local update = t.total or 0
+    local shows = (t.onShow or 0) + (t.onHide or 0)
+    local events = SumPrefix(t, "ev_") + (t.healthHook or 0)
+    local lua = update + shows + events
+
+    local frameMs = fps > 0 and (1000 / fps) or 0
+    local without = frameMs - lua
+    local wouldBe = without > 0 and (1000 / without) or 0
+
+    FP:Print("perf | plates", perf.visible or 0, "visible /", created, "created |",
+        string.format("%.0f", fps), "fps")
+    FP:Print(string.format("  measured %.0f s |", span), "lua:", Ms(lua), "ms/frame = update", Ms(update),
+        "+ show/hide", Ms(shows), "+ events", Ms(events), "| worst update", Ms(session.worst))
+    FP:Print("  ", string.format("%.0f", fps), "fps now vs", string.format("%.0f", wouldBe),
+        "if FruitPlates ran no Lua at all")
+
+    FP:Print("  update: scan", Ms(t.scan), "| probes", Ms(t.probes), "| auraq", Ms(t.auraQueue),
+        "| mouseover", Ms(t.mouseover), "| plates", Ms(t.plates))
+    if perfDeep then
+        FP:Print("    native", Ms(t.e_native), "| health", Ms(t.e_health), "| cast", Ms(t.e_cast),
+            "| highlight", Ms(t.e_highlight))
+    end
+
+    FP:Print("  shows:", Rate(c.onShows), "/s", Ms(t.onShow), "ms | hides:", Rate(c.onHides), "/s",
+        Ms(t.onHide), "ms | full rebuilds:", Rate(c.fullUpdates), "/s | relayouts:", Rate(c.relayouts), "/s")
+
+    -- The reclassify loop, if one exists, shows up here with the exact pair of
+    -- classifications a plate keeps being handed between.
+    local topKey, topRate, secondKey, secondRate
+    for k, v in pairs(transitions) do
+        if not topRate or v > topRate then
+            secondKey, secondRate = topKey, topRate
+            topKey, topRate = k, v
+        elseif not secondRate or v > secondRate then
+            secondKey, secondRate = k, v
+        end
+    end
+    FP:Print("  reclassify:", Rate(c.reclassifies), "/s | held back:", Rate(c.reclassBlocked), "/s",
+        topKey and ("| " .. topKey .. " x" .. Rate(topRate)) or "",
+        secondKey and ("| " .. secondKey .. " x" .. Rate(secondRate)) or "")
+
+    FP:Print("  events: mouseover", Ms(t.ev_UPDATE_MOUSEOVER_UNIT), "ms (", Rate(c.evn_UPDATE_MOUSEOVER_UNIT),
+        "/s) | combatlog", Ms(t.ev_COMBAT_LOG_EVENT_UNFILTERED), "ms (", Rate(c.evn_COMBAT_LOG_EVENT_UNFILTERED),
+        "/s) | aura", Ms(t.ev_UNIT_AURA), "ms | healthhook", Ms(t.healthHook), "ms")
+
+    FP:Print("  plates/s: drawn", Rate(c.visibleUpdates), "| refreshed", Rate((c.visibleUpdates or 0) - (c.lightFrameSkips or 0)),
+        "| heavy", Rate(c.heavyVisibleUpdates), "| starved", Rate(c.heavyBudgetSkips),
+        "| mo-resolve", Rate(c.mouseoverResolves), "| mo-sweep", Rate(c.mouseoverFullSweeps))
+end
+
+-- ---------------------------------------------------------------------------
+-- /fp cpu
+-- ---------------------------------------------------------------------------
+-- /fp perf only times what FruitPlates chooses to time. The client's own script
+-- profiler measures every Lua function of every addon -- hooks, per-widget
+-- scripts, event handlers, other addons -- so it answers what the counters
+-- cannot: how much of the frame is Lua at all, and whose. Whatever is left
+-- over is the game itself: drawing, the world, the network.
+local function StripCodes(text)
+    text = tostring(text or "")
+    text = string.gsub(text, "|c%x%x%x%x%x%x%x%x", "")
+    text = string.gsub(text, "|r", "")
+    return text
+end
+
+local function FunctionMs(func)
+    if type(func) ~= "function" or not GetFunctionCPUUsage then return 0 end
+    local ok, ms = pcall(GetFunctionCPUUsage, func, true)
+    return (ok and tonumber(ms)) or 0
+end
+
+function NP:CpuProfileCommand(arg)
+    if arg == "on" or arg == "off" then
+        SetCVar("scriptProfile", arg == "on" and "1" or "0")
+        FP:Print("script profiler", arg == "on" and "enabled" or "disabled", "- reloading the UI")
+        ReloadUI()
+        return
+    end
+
+    if GetCVar("scriptProfile") ~= "1" or not GetAddOnCPUUsage or not ResetCPUUsage then
+        FP:Print("cpu: the game's script profiler is off. Type |cff36f0b0/fp cpu on|r (reloads the UI),"
+            .. " then /fp cpu to start measuring and /fp cpu again to read it."
+            .. " Afterwards type |cff36f0b0/fp cpu off|r: the profiler slows the game slightly while it is on.")
+        return
+    end
+
+    if not cpuProfile.active then
+        ResetCPUUsage()
+        cpuProfile.active = true
+        cpuProfile.frames = 0
+        cpuProfile.start = GetTime()
+        FP:Print("cpu: measuring every addon. Play normally for 15-20 seconds, then type /fp cpu again.")
+        return
+    end
+
+    cpuProfile.active = false
+    UpdateAddOnCPUUsage()
+
+    local elapsed = GetTime() - cpuProfile.start
+    local frames = cpuProfile.frames
+    if elapsed < 2 or frames < 30 then
+        FP:Print("cpu: that was too short to mean anything. Type /fp cpu to start again.")
+        return
+    end
+
+    local frameMs = elapsed * 1000 / frames
+    local function PerFrame(ms) return string.format("%.2f", ms / frames) end
+    local function Share(ms) return string.format("%.0f%%", (ms / frames) / frameMs * 100) end
+
+    local rows, addonsMs = {}, 0
+    for i = 1, GetNumAddOns() do
+        if IsAddOnLoaded(i) then
+            local name, title = GetAddOnInfo(i)
+            local ms = tonumber(GetAddOnCPUUsage(i)) or 0
+            if ms > 0 then
+                addonsMs = addonsMs + ms
+                rows[#rows + 1] = {name = StripCodes(title or name), ms = ms}
+            end
+        end
+    end
+
+    if addonsMs <= 0 then
+        FP:Print("cpu: no addon recorded any time, so the profiler is not running yet."
+            .. " It only starts after a reload: type /reload, then /fp cpu twice again.")
+        return
+    end
+
+    table.sort(rows, function(a, b) return a.ms > b.ms end)
+
+    FP:Print(string.format("cpu | %.0f s | %.0f fps | %.1f ms per frame", elapsed, frames / elapsed, frameMs))
+    FP:Print("  all addons:", PerFrame(addonsMs), "ms/frame (" .. Share(addonsMs) .. " of the frame)."
+        .. " The other", string.format("%.1f", frameMs - addonsMs / frames), "ms is the game itself: drawing, world, network.")
+
+    for i = 1, math.min(#rows, 6) do
+        local row = rows[i]
+        FP:Print(string.format("  %d. %s", i, row.name), PerFrame(row.ms), "ms/frame (" .. Share(row.ms) .. ")")
+    end
+
+    -- Where FruitPlates' own share goes. These overlap a little (a reclassify
+    -- runs a show from inside the update loop), so they are a guide, not a sum.
+    local targets = FP.ProfileTargets or {}
+    local eventsMs = 0
+    for _, handler in ipairs(FP.ProfileEventHandlers or {}) do
+        eventsMs = eventsMs + FunctionMs(handler)
+    end
+    FP:Print("  FruitPlates: update", PerFrame(FunctionMs(NP.OnUpdate)),
+        "| show", PerFrame(FunctionMs(NP.OnShow)), "| hide", PerFrame(FunctionMs(NP.OnHide)),
+        "| aura timers", PerFrame(FunctionMs(targets.auraTimers)),
+        "| glow", PerFrame(FunctionMs(targets.auraGlow)),
+        "| cast timers", PerFrame(FunctionMs(NP.Update_CastBarOnUpdate)),
+        "| events", PerFrame(eventsMs),
+        "| health hook", PerFrame(FunctionMs(NP.Update_HealthOnValueChanged)))
+end
+
+function NP:TogglePerfDeep()
+    perfDeep = not perfDeep
+    if perfDeep and not (self.Perf and self.Perf.enabled) then
+        self:TogglePerf()
+    end
+    FP:Print("perf element breakdown", perfDeep and "enabled" or "disabled")
 end
 
 function NP:TogglePerf()
@@ -168,9 +561,20 @@ function NP:TogglePerf()
         FP:Print("perf disabled")
     else
         perf.enabled = true
+        perf.times = perf.times or {}
+        perf.lastTimes = perf.lastTimes or {}
         ClearTable(perf.counters)
         ClearTable(perf.lastCounters)
+        ClearTable(perf.times)
+        ClearTable(perf.lastTimes)
+        perf.transitions = perf.transitions or {}
+        ClearTable(perf.transitions)
+        perf.lastTransitions = nil
+        perf.lastWindow = nil
+        perf.frames = 0
+        perf.worst = 0
         perf.lastTime = GetTime()
+        perf.session = {counters = {}, times = {}, transitions = {}, frames = 0, worst = 0, start = GetTime()}
         FP:Print("perf enabled. Run /fp perf again to print the latest counters and disable it.")
     end
 end
@@ -242,7 +646,19 @@ end
 function NP:RefreshNativePlateName(frame)
     if not frame or not frame.oldName or not frame.oldName.GetText then return false end
 
-    local latestName = CleanName(frame.oldName:GetText())
+    -- Runs on every heavy tick of every plate. CleanName is two pattern
+    -- substitutions, and its input almost never changes. If the raw text and
+    -- the stored name are both what they were last time, the full path below
+    -- is guaranteed to reach "latestName == frame.UnitName" and return false,
+    -- so return that directly.
+    local raw = frame.oldName:GetText()
+    if raw ~= nil and raw == frame._fruitplatesRawName and frame.UnitName == frame._fruitplatesCleanName then
+        return false
+    end
+
+    local latestName = CleanName(raw)
+    frame._fruitplatesRawName = raw
+    frame._fruitplatesCleanName = latestName
     if not latestName or latestName == "" or latestName == UNKNOWN then
         return false
     end
@@ -1466,6 +1882,7 @@ function NP:EnsureUnitTypeLayout(frame)
     end
 
     frame.LayoutUnitType = layoutType
+    self:BumpPerf("relayouts")
     self:UpdateElement_All(frame)
 
     local plate = frame:GetParent()
@@ -1570,15 +1987,12 @@ function NP:SetSize(plate)
     local healthDB = unitDB and unitDB.health
     local castDB = GetSizingCastBarDB(self.db, layoutType)
     local width = (healthDB and healthDB.width) or (side == "friendly" and self.db.plateSize.friendlyWidth or self.db.plateSize.enemyWidth) or 120
-    local height = ((healthDB and healthDB.height) or 10) + ((castDB and castDB.enable and castDB.height) or 0) + 28
 
     -- The raw plate is centred on the unit while the healthbar can be nudged
     -- sideways, and the bar draws a border and optional outline outside its own
     -- rect. Matching the bar width exactly leaves all of that outside the
     -- clickable box, so the ends of a plate look hoverable but are not. Grow the
     -- box to cover the bar, whatever offset it sits at, plus the edge padding.
-    -- Height is deliberately left alone: the healthbar is anchored to the plate's
-    -- TOP, so changing it would drag the whole layout vertically.
     local hitPadding = tonumber(self.db.hitboxPadding)
     if not hitPadding then hitPadding = 4 end
     if hitPadding < 0 then hitPadding = 0 end
@@ -1587,10 +2001,25 @@ function NP:SetSize(plate)
     local barOffset = math.abs(tonumber(healthDB and healthDB.xOffset) or 0)
     width = width + 2 * (barOffset + hitPadding)
 
+    -- Vertically the box carries a tall empty tail below the visible plate: the
+    -- healthbar sits at the plate's TOP and the name and class icon are anchored
+    -- above it, outside the box entirely. That tail is what swallows plates
+    -- stacked underneath -- the client hit-tests the box, so it hands the
+    -- mouseover to the plate above even when you are pointing straight at the
+    -- lower bar. Shrinking it is what makes the plate underneath reachable.
+    local hitHeight = tonumber(self.db.hitboxHeight)
+    if not hitHeight then hitHeight = HIT_HEIGHT_BASELINE end
+    if hitHeight < 4 then hitHeight = 4 end
+    if hitHeight > 40 then hitHeight = 40 end
+
+    local height = ((healthDB and healthDB.height) or 10) + ((castDB and castDB.enable and castDB.height) or 0) + hitHeight
+
     -- Restore normal raw plate alpha after a reused frame leaves totem-icon mode.
     -- Do not touch raw Blizzard plate strata/framelevel here; that old fallback
     -- was confirmed to trigger native client framegaps on 3.3.5a.
     SetAlphaIfChanged(plate, 1)
+
+    local topShift = 0
 
     if self.db.clickThrough[side] then
         SetWidthIfChanged(plate, 0.001)
@@ -1598,7 +2027,18 @@ function NP:SetSize(plate)
     else
         SetWidthIfChanged(plate, width)
         SetHeightIfChanged(plate, height)
+
+        -- Resizing the box moves the plate's top edge unless the client anchors
+        -- by the top, and the healthbar hangs off that edge. Slide the unitFrame
+        -- back by however much the edge moved so shrinking the hit area does not
+        -- drag the whole layout vertically.
+        if hitHeight ~= HIT_HEIGHT_BASELINE then
+            local factor = GetPlateAnchorFactor(plate)
+            if factor then topShift = factor * (HIT_HEIGHT_BASELINE - hitHeight) end
+        end
     end
+
+    ApplyPlateOffset(unitFrame, plate, topShift)
 
     self.ResizeQueue[plate] = nil
 end
@@ -1703,6 +2143,7 @@ function NP:OnHide()
     if not frame then return end
 
     NP.VisiblePlates[frame] = nil
+    frame._fruitplatesReclassUntil = nil
     frame.unit = nil
     frame.castbarUnit = nil
     frame.isGroupUnit = nil
@@ -1728,21 +2169,16 @@ function NP:OnHide()
     frame.Health.r, frame.Health.g, frame.Health.b = nil, nil, nil
     frame.Health._fruitplatesHealthValue = nil
     frame.Health._fruitplatesMaxHealth = nil
-    frame.Health._fruitplatesConfigKey = nil
+    -- The bar's layout key and outline cache are deliberately kept. Both keys
+    -- carry every input they depend on, so a recycled plate reuses them when
+    -- the new unit has the same layout and rebuilds when it does not. Wiping
+    -- them here forced a full bar and outline rebuild for every plate that came
+    -- into view -- constant work while turning the camera in a crowd. The one
+    -- path that overwrites them behind the cache (the totem mini-plate) now
+    -- invalidates them itself.
     if NP.Clear_Auras then NP:Clear_Auras(frame) end
     frame.isTotemPlate = nil
     frame.showTotemIcon = nil
-    if frame.Health and frame.Health.OutlineTop then
-        frame.Health.OutlineTop:Hide()
-        frame.Health.OutlineBottom:Hide()
-        frame.Health.OutlineLeft:Hide()
-        frame.Health.OutlineRight:Hide()
-        frame.Health._fruitplatesOutlineT = nil
-        frame.Health._fruitplatesOutlineR = nil
-        frame.Health._fruitplatesOutlineG = nil
-        frame.Health._fruitplatesOutlineB = nil
-        frame.Health._fruitplatesOutlineGrowth = nil
-    end
 
     if frame.ClassIcon then
         if NP.ClearClassIcon then
@@ -1769,6 +2205,46 @@ function NP:OnHide()
     -- handed back out still faded before the next target pass runs.
     SetAlphaIfChanged(frame, 1)
     frame:Hide()
+end
+
+-- Plate show/hide run from the client's own hooks, outside OnUpdate, so the
+-- per-frame timer never saw them. In a crowd they fire constantly -- every
+-- turn of the camera brings plates in and out of view -- so they are timed
+-- here. Shows that happen inside our own loop (a reclassify, the first
+-- configure of a new plate) are kept apart so they are not counted twice.
+do
+    local OnShowBody = NP.OnShow
+    local OnHideBody = NP.OnHide
+
+    function NP.OnShow(plate, ...)
+        local perf = NP.Perf
+        if perf and perf.enabled and debugprofilestop then
+            local t0 = debugprofilestop()
+            OnShowBody(plate, ...)
+            local ms = debugprofilestop() - t0
+            if NP._fruitplatesInUpdate then
+                perf.times.onShowInner = (perf.times.onShowInner or 0) + ms
+                perf.counters.onShowsInner = (perf.counters.onShowsInner or 0) + 1
+            else
+                perf.times.onShow = (perf.times.onShow or 0) + ms
+                perf.counters.onShows = (perf.counters.onShows or 0) + 1
+            end
+            return
+        end
+        return OnShowBody(plate, ...)
+    end
+
+    function NP.OnHide(plate, ...)
+        local perf = NP.Perf
+        if perf and perf.enabled and debugprofilestop then
+            local t0 = debugprofilestop()
+            OnHideBody(plate, ...)
+            perf.times.onHide = (perf.times.onHide or 0) + (debugprofilestop() - t0)
+            perf.counters.onHides = (perf.counters.onHides or 0) + 1
+            return
+        end
+        return OnHideBody(plate, ...)
+    end
 end
 
 function NP:QueueObject(object)
@@ -2022,33 +2498,78 @@ end
 function NP:UpdateVisiblePlate(frame)
     if not frame or not frame:IsShown() then return end
     self:BumpPerf("visibleUpdates")
+    shownPlates = shownPlates + 1
 
+    local now = GetTime()
+
+    -- Everything from here to the throttle gate is work the client undoes on
+    -- its own schedule, so it cannot be skipped. While you hold a target the
+    -- client re-dims every other plate on every frame; forcing it back on
+    -- alternate frames only produced a 30Hz flicker on all the non-target
+    -- plates. Same reasoning for the native threat glow, which the client
+    -- re-shows behind our back.
     local parent = frame:GetParent()
-    if parent and parent.GetAlpha then
-        frame.parentAlpha = parent:GetAlpha()
-    else
+    local raw = parent and parent.GetAlpha and parent:GetAlpha()
+    local isOurs = raw and math.abs(raw - NATIVE_PLATE_ALPHA) <= NATIVE_ALPHA_EPSILON
+
+    if raw and not isOurs then
+        -- Only ever record a value the client wrote, never one of ours.
+        frame.parentAlpha = raw
+    elseif not raw then
         frame.parentAlpha = nil
     end
 
-    if hasTarget and parent and parent.SetAlpha then
-        parent:SetAlpha(1)
+    if parent then
+        if hasTarget then
+            if not isOurs then parent:SetAlpha(NATIVE_PLATE_ALPHA) end
+        elseif isOurs then
+            -- Target dropped: hand the plate back at full alpha.
+            parent:SetAlpha(1)
+        end
     end
 
-    -- Always-run visual safety: keep the addon feeling responsive.
-    self:HideNativePlateParts(frame)
-    self:Update_Health(frame)
-    self:Update_CastBar(frame, nil, frame.unit or frame.castbarUnit)
-    self:Update_Highlight(frame)
+    self:SuppressNativeThreat(frame)
     self:Update_PlateAlpha(frame)
 
+    -- The visual refresh is ours alone: nothing external rewrites it between
+    -- frames, so halving the rate is invisible. The plateID offset means each
+    -- frame takes its own share of the plates rather than all of them at once.
+    --
+    -- The heavy path below is deliberately NOT behind this gate. It already has
+    -- its own interval and budget, and stacking a second throttle on top halved
+    -- each plate's chances of ever reaching them -- which is what made auras and
+    -- buffs lag behind by whole seconds.
+    local lightSkipped = lightUpdateDivisor > 1
+        and ((lightFrameCounter + (frame.plateID or 0)) % lightUpdateDivisor) ~= 0
+
+    if lightSkipped then
+        self:BumpPerf("lightFrameSkips")
+    elseif perfDeep then
+        -- Five extra clock reads per plate distort the absolute numbers, but the
+        -- proportions between the elements are what this mode is for.
+        local m = debugprofilestop()
+        self:HideNativePlateParts(frame)
+        local t = debugprofilestop(); self:AddPerfTime("e_native", t - m); m = t
+        self:Update_Health(frame)
+        t = debugprofilestop(); self:AddPerfTime("e_health", t - m); m = t
+        self:Update_CastBar(frame, nil, frame.unit or frame.castbarUnit)
+        t = debugprofilestop(); self:AddPerfTime("e_cast", t - m); m = t
+        self:Update_Highlight(frame)
+        t = debugprofilestop(); self:AddPerfTime("e_highlight", t - m)
+    else
+        self:HideNativePlateParts(frame)
+        self:Update_Health(frame)
+        self:Update_CastBar(frame, nil, frame.unit or frame.castbarUnit)
+        self:Update_Highlight(frame)
+    end
+
     -- Heavy semantic/layout work is fixed-interval per plate, not FPS-bound.
-    local now = GetTime()
     if frame._fruitplatesNextHeavyUpdate and now < frame._fruitplatesNextHeavyUpdate then
         self:BumpPerf("lightVisibleSkips")
         return
     end
 
-    if heavyUpdatesThisFrame >= HEAVY_UPDATES_PER_FRAME then
+    if heavyUpdatesThisFrame >= heavyBudgetThisFrame then
         self:BumpPerf("heavyBudgetSkips")
         local defer = frame.plateID and ((frame.plateID % 7) * 0.002) or 0
         frame._fruitplatesNextHeavyUpdate = now + 0.01 + defer
@@ -2057,8 +2578,12 @@ function NP:UpdateVisiblePlate(frame)
 
     heavyUpdatesThisFrame = heavyUpdatesThisFrame + 1
     self:BumpPerf("heavyVisibleUpdates")
-    local stagger = frame.plateID and ((frame.plateID % 17) * 0.003) or 0
-    frame._fruitplatesNextHeavyUpdate = now + HEAVY_UPDATE_INTERVAL + stagger
+    -- Jitter only breaks lockstep so the plates do not all come due on the same
+    -- frame. It used to add up to 48ms on top of a 50ms interval, which nearly
+    -- doubled it: the slowest plates were refreshing ten times a second instead
+    -- of twenty, and that is latency the player reads as buffs lagging.
+    local jitter = frame.plateID and ((frame.plateID % 17) * 0.0005) or 0
+    frame._fruitplatesNextHeavyUpdate = now + heavyIntervalThisFrame + jitter
 
     local nameChanged = self:RefreshNativePlateName(frame)
     if nameChanged and self.Clear_Auras then
@@ -2139,10 +2664,17 @@ function NP:UpdateVisiblePlate(frame)
         end
     end
 
-    if frame.UnitType ~= unitType or frame.UnitReaction ~= reaction then
-        parent.UnitFrame = frame
-        self.OnShow(parent, nil, true)
-        return
+    if frame.UnitType ~= unitType or ReactionBucket(frame.UnitReaction) ~= ReactionBucket(reaction) then
+        -- A new name means a different unit took the plate, so never hold that.
+        if not nameChanged and frame._fruitplatesReclassUntil and now < frame._fruitplatesReclassUntil then
+            self:BumpPerf("reclassBlocked")
+        else
+            frame._fruitplatesReclassUntil = now + RECLASSIFY_COOLDOWN
+            self:NoteReclassify(frame, unitType, reaction)
+            parent.UnitFrame = frame
+            self.OnShow(parent, nil, true)
+            return
+        end
     end
 
     if self:EnsureUnitTypeLayout(frame) then
@@ -2319,20 +2851,43 @@ function NP:RunMouseoverProbe()
     if self.MouseoverProbeNext and now < self.MouseoverProbeNext then return end
     self.MouseoverProbeNext = now + MOUSEOVER_PROBE_INTERVAL
 
-    -- Short post-event physical sweep. This recovers the old responsiveness of
-    -- repeated OnUpdate probing without restoring expensive always-on resolver
-    -- spam or name-only friendly mouseover promotion.
+    -- Short post-event physical probe. The event can arrive before the client
+    -- has re-shown the highlight, which is the whole reason this window exists;
+    -- it just no longer costs a full sweep each time round.
     self:CacheUnitGUID("mouseover")
-    for frame in pairs(self.VisiblePlates or {}) do
-        if frame and frame.IsShown and frame:IsShown() then
-            self:SetMouseoverFrame(frame)
-        end
-    end
+    self:ResolveMouseoverPlate(false)
 end
 
 function NP:OnUpdate()
+    if cpuProfile.active then cpuProfile.frames = cpuProfile.frames + 1 end
     NP:BumpPerf("onUpdateCalls")
     heavyUpdatesThisFrame = 0
+
+    -- Size the heavy budget from what the plates on screen actually need to hold
+    -- their interval. Growing with the frame time means a slow frame does not
+    -- push the identity and aura work further behind than it already is.
+    local frameNow = GetTime()
+    local elapsed = frameNow - lastUpdateAt
+    if elapsed <= 0 or elapsed > 0.25 then elapsed = 1 / 60 end
+    lastUpdateAt = frameNow
+
+    shownPlatesLast = shownPlates
+    shownPlates = 0
+
+    local needed = math_ceil(shownPlatesLast * elapsed / HEAVY_UPDATE_INTERVAL)
+    if needed < HEAVY_UPDATES_PER_FRAME then needed = HEAVY_UPDATES_PER_FRAME end
+    if shownPlatesLast > 0 and needed > shownPlatesLast then needed = shownPlatesLast end
+    if needed > HEAVY_BUDGET_CEILING then needed = HEAVY_BUDGET_CEILING end
+    heavyBudgetThisFrame = needed
+
+    -- Fair-share interval: 90% of what the ceiling can serve, so the budget is
+    -- not permanently saturated and a burst still has room.
+    local fairShare = shownPlatesLast * elapsed / (HEAVY_BUDGET_CEILING * 0.9)
+    if fairShare > HEAVY_UPDATE_INTERVAL then
+        heavyIntervalThisFrame = fairShare
+    else
+        heavyIntervalThisFrame = HEAVY_UPDATE_INTERVAL
+    end
 
     if NP.db and NP.db.enable == false then
         for frame in pairs(NP.VisiblePlates) do
@@ -2341,18 +2896,52 @@ function NP:OnUpdate()
         return
     end
 
+    local divisor = tonumber(NP.db and NP.db.updateDivisor) or 2
+    if divisor < 1 then divisor = 1 end
+    if divisor > 3 then divisor = 3 end
+    lightUpdateDivisor = divisor
+    lightFrameCounter = lightFrameCounter + 1
+    if lightFrameCounter > 100000 then lightFrameCounter = 0 end
+
+    -- debugprofilestop is not free, so the clock only runs while /fp perf is on.
+    local perf = NP.Perf
+    local profiling = perf and perf.enabled and debugprofilestop
+    local start, mark
+    if profiling then
+        start = debugprofilestop()
+        mark = start
+        NP._fruitplatesInUpdate = true
+    end
+
     NP:ScanWorldFrame(false)
+    if profiling then local t = debugprofilestop(); perf.times.scan = (perf.times.scan or 0) + (t - mark); mark = t end
+
     NP:RunNativeClassProbes()
+    if profiling then local t = debugprofilestop(); perf.times.probes = (perf.times.probes or 0) + (t - mark); mark = t end
+
     if NP.ProcessAuraQueue then NP:ProcessAuraQueue() end
+    if profiling then local t = debugprofilestop(); perf.times.auraQueue = (perf.times.auraQueue or 0) + (t - mark); mark = t end
+
     NP:RunMouseoverProbe()
+    if profiling then local t = debugprofilestop(); perf.times.mouseover = (perf.times.mouseover or 0) + (t - mark); mark = t end
 
     local visible = 0
     for frame in pairs(NP.VisiblePlates) do
         visible = visible + 1
         NP:UpdateVisiblePlate(frame)
     end
-    if NP.Perf and NP.Perf.enabled then
-        NP.Perf.visible = visible
+
+    if profiling then
+        NP._fruitplatesInUpdate = nil
+        local t = debugprofilestop()
+        perf.times.plates = (perf.times.plates or 0) + (t - mark)
+
+        local total = t - start
+        perf.times.total = (perf.times.total or 0) + total
+        perf.frames = perf.frames + 1
+        if total > (perf.worst or 0) then perf.worst = total end
+
+        perf.visible = visible
         NP:UpdatePerfSnapshot(false)
     end
 end
@@ -2413,7 +3002,9 @@ function NP:ForceRefreshUnitPlate(unit, reason)
 end
 
 function NP:RefreshTargetHighlightsNow()
-    local targetExists = UnitExists("target") == 1
+    -- Truthiness, not "== 1": the 3.3.5a client returns 1/nil, but a layer that
+    -- emulates the modern API returns true/false, and "true == 1" is false.
+    local targetExists = UnitExists("target") and true or false
 
     for frame in pairs(self.VisiblePlates or {}) do
         if frame and frame.IsShown and frame:IsShown() then
@@ -2451,9 +3042,77 @@ function NP:RefreshTargetHighlightsNow()
 end
 
 function NP:PLAYER_TARGET_CHANGED()
-    hasTarget = UnitExists("target") == 1
+    hasTarget = UnitExists("target") and true or false
     self:RefreshTargetHighlightsNow()
     self:ForceRefreshUnitPlate("target", "target-force-refresh")
+end
+
+-- One cheap pass asking the client which plate the cursor is on. Since the
+-- native highlight region is muted rather than hidden, IsShown() on it is a
+-- live one-call answer per plate, instead of resolving identity on all of them.
+function NP:FindHoveredPlate()
+    for frame in pairs(self.VisiblePlates or {}) do
+        if frame and frame.IsShown and frame:IsShown() then
+            local native = frame.oldHighlight
+            if native and native.IsShown and native:IsShown() then
+                return frame
+            end
+        end
+    end
+    return nil
+end
+
+-- Mouseover used to mean a full identity-and-aura refresh of every visible
+-- plate, and the post-event probe repeated a full sweep every 0.015s for
+-- another 0.14s -- about ten sweeps per event. Both the plate count and the
+-- event rate scale with the size of the crowd, so what is free in a five-plate
+-- arena turns into thousands of resolver calls a second in a capital city.
+--
+-- Only the plate under the cursor needs the expensive work. Every other plate
+-- still gets SetMouseoverFrame from the heavy path on its normal interval, so
+-- nothing goes stale; only the plate losing the cursor is cleared eagerly.
+function NP:ResolveMouseoverPlate(refreshAuras)
+    local hovered = self:FindHoveredPlate()
+
+    if hovered then
+        self.NativeHoverSensorWorks = true
+    elseif not self.NativeHoverSensorWorks and UnitExists("mouseover") then
+        -- Some cores may not drive that region at all. Until it has proven
+        -- itself once, fall back to the old sweep rather than silently losing
+        -- mouseover resolution.
+        self:BumpPerf("mouseoverFullSweeps")
+        for frame in pairs(self.VisiblePlates or {}) do
+            if frame and frame.IsShown and frame:IsShown() then
+                if refreshAuras and self:RefreshNativePlateName(frame) and self.Clear_Auras then
+                    self:Clear_Auras(frame)
+                end
+                self:SetMouseoverFrame(frame)
+                if refreshAuras and self.Update_Auras then
+                    self:Update_Auras(frame, "mouseover-event")
+                end
+            end
+        end
+        return nil
+    end
+
+    local previous = self.LastMouseoverPlate
+    if previous and previous ~= hovered and previous.IsShown and previous:IsShown() then
+        self:SetMouseoverFrame(previous)
+    end
+    self.LastMouseoverPlate = hovered
+
+    if not hovered then return nil end
+
+    self:BumpPerf("mouseoverResolves")
+    if refreshAuras and self:RefreshNativePlateName(hovered) and self.Clear_Auras then
+        self:Clear_Auras(hovered)
+    end
+    self:SetMouseoverFrame(hovered)
+    if refreshAuras and self.Update_Auras then
+        self:Update_Auras(hovered, "mouseover-event")
+    end
+
+    return hovered
 end
 
 function NP:UPDATE_MOUSEOVER_UNIT()
@@ -2463,15 +3122,7 @@ function NP:UPDATE_MOUSEOVER_UNIT()
     self.MouseoverProbeUntil = GetTime() + MOUSEOVER_PROBE_DURATION
     self.MouseoverProbeNext = 0
 
-    for frame in pairs(self.VisiblePlates or {}) do
-        if frame and frame.IsShown and frame:IsShown() then
-            if self:RefreshNativePlateName(frame) and self.Clear_Auras then
-                self:Clear_Auras(frame)
-            end
-            self:SetMouseoverFrame(frame)
-            if self.Update_Auras then self:Update_Auras(frame, "mouseover-event") end
-        end
-    end
+    self:ResolveMouseoverPlate(true)
 end
 
 function NP:QueueAuraUnit(unit)
@@ -2567,9 +3218,29 @@ function NP:UpdateCVars()
 end
 
 function NP:RegisterCoreEvent(event, method)
-    FP:RegisterEvent(event, function(...)
-        self[method or event](self, ...)
-    end)
+    local handler = method or event
+    -- Keys built once here, not per call: concatenating them inside the handler
+    -- would allocate a string on every event and pollute what we are measuring.
+    local timeKey = "ev_" .. event
+    local countKey = "evn_" .. event
+
+    local function dispatch(...)
+        local perf = self.Perf
+        if perf and perf.enabled and debugprofilestop then
+            local t0 = debugprofilestop()
+            self[handler](self, ...)
+            perf.times[timeKey] = (perf.times[timeKey] or 0) + (debugprofilestop() - t0)
+            perf.counters[countKey] = (perf.counters[countKey] or 0) + 1
+            return
+        end
+        self[handler](self, ...)
+    end
+
+    -- Kept so /fp cpu can ask the client how long each handler ran.
+    FP.ProfileEventHandlers = FP.ProfileEventHandlers or {}
+    FP.ProfileEventHandlers[#FP.ProfileEventHandlers + 1] = dispatch
+
+    FP:RegisterEvent(event, dispatch)
 end
 
 function NP:ApplySettings()
@@ -2599,7 +3270,7 @@ function NP:Initialize()
     if self.Initialized then return end
     self.Initialized = true
 
-    hasTarget = UnitExists("target") == 1
+    hasTarget = UnitExists("target") and true or false
     self:UpdateCVars()
     self:CacheArenaUnits()
     self:CacheGroupUnits()
