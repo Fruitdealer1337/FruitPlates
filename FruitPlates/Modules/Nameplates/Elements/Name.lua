@@ -132,7 +132,10 @@ function NP:Update_Name(frame)
     -- Positive Y moves up, negative Y moves down.
     local y = (db.yOffset or 0) + 2
 
-    name:SetJustifyH(justify)
+    if name._fruitplatesJustify ~= justify then
+        name:SetJustifyH(justify)
+        name._fruitplatesJustify = justify
+    end
     local relPoint = "TOP" .. (point == "BOTTOMLEFT" and "LEFT" or point == "BOTTOMRIGHT" and "RIGHT" or "")
     local x = db.xOffset or 0
     if name._fruitplatesLayoutPoint ~= point

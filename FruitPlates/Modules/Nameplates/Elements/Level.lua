@@ -33,7 +33,10 @@ function NP:Update_Level(frame)
     -- Positive Y moves up, negative Y moves down.
     local y = (db.yOffset or 0) + 2
 
-    level:SetJustifyH(justify)
+    if level._fruitplatesJustify ~= justify then
+        level:SetJustifyH(justify)
+        level._fruitplatesJustify = justify
+    end
     local relPoint = "TOP" .. (point == "BOTTOMLEFT" and "LEFT" or point == "BOTTOMRIGHT" and "RIGHT" or "")
     local x = db.xOffset or 0
     if level._fruitplatesLayoutPoint ~= point

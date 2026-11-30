@@ -65,12 +65,6 @@ local MOUSEOVER_PROBE_DURATION = 0.14
 local MOUSEOVER_PROBE_INTERVAL = 0.015
 local NATIVE_HIDE_INTERVAL = 0.15
 
--- Light-path frame skipping. A time-based interval cannot work here: the frame
--- grid quantises it, so at 60fps an interval of 1/45s lands on every second
--- frame and silently delivers 30Hz, and a small per-plate time offset is far
--- below one frame so every plate still collapses onto the same frames. Counting
--- frames instead is exact, and offsetting by plateID spreads the plates evenly
--- across the skipped frames so the load is flat rather than spiking.
 -- The client marks the target plate by keeping it at full alpha and dimming the
 -- rest, and IsNativeTargetNPCPlate reads that back as physical proof of which
 -- plate is the target. But the addon also has to cancel that dimming, because
@@ -91,6 +85,12 @@ local NATIVE_ALPHA_EPSILON = 0.002
 -- report can turn the client's cumulative milliseconds into a per-frame cost.
 local cpuProfile = {active = false, frames = 0, start = 0}
 
+-- Light-path frame skipping. A time-based interval cannot work here: the frame
+-- grid quantises it, so at 60fps an interval of 1/45s lands on every second
+-- frame and silently delivers 30Hz, and a small per-plate time offset is far
+-- below one frame so every plate still collapses onto the same frames. Counting
+-- frames instead is exact, and offsetting by plateID spreads the plates evenly
+-- across the skipped frames so the load is flat rather than spiking.
 local lightUpdateDivisor = 2
 local lightFrameCounter = 0
 local perfDeep = false
@@ -2562,7 +2562,6 @@ function NP:UpdateVisiblePlate(frame)
         end
     end
 
-    self:SuppressNativeThreat(frame)
     self:Update_PlateAlpha(frame)
 
     -- The visual refresh is ours alone: nothing external rewrites it between
@@ -2576,7 +2575,11 @@ function NP:UpdateVisiblePlate(frame)
     local lightSkipped = lightUpdateDivisor > 1
         and ((lightFrameCounter + (frame.plateID or 0)) % lightUpdateDivisor) ~= 0
 
+    -- The threat glow is the client's, so it is suppressed on every frame. On
+    -- refreshed frames HideNativePlateParts already does it first thing; it
+    -- used to be done here as well, twice in a row.
     if lightSkipped then
+        self:SuppressNativeThreat(frame)
         self:BumpPerf("lightFrameSkips")
     elseif perfDeep then
         -- Five extra clock reads per plate distort the absolute numbers, but the
@@ -2630,7 +2633,13 @@ function NP:UpdateVisiblePlate(frame)
     local arenaPlayerResolved = self:ApplyArenaPlayerUnit(frame)
 
     -- Target/mouseover resolving is identity work, not light visual safety.
-    self:SetMouseoverFrame(frame)
+    -- With no mouseover unit and a plate not marked as hovered there is nothing
+    -- to resolve or to clear: every check in SetMouseoverFrame would answer
+    -- "no", after about a dozen calls into the client. The native pieces it
+    -- also hides are swept by HideNativePlateParts on its own interval.
+    if frame.isMouseover or UnitExists("mouseover") then
+        self:SetMouseoverFrame(frame)
+    end
     self:SetTargetFrame(frame)
 
     local reaction, unitType
