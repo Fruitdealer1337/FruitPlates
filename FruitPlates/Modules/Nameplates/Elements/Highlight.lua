@@ -3,10 +3,20 @@ local NP = FP:GetModule("NamePlates")
 
 local CreateFrame = CreateFrame
 local GetTime = GetTime
+local UnitExists = UnitExists
 local math_max = math.max
 
+-- Every plate that is not your target used to hide its target glows and
+-- highlight frame again on every refresh: three calls into the client per
+-- plate, many times a second, to hide what was already hidden. A flag set by
+-- ShowGlow remembers whether there is anything to hide. Other code only ever
+-- hides these frames directly (the totem path), never shows them, so the flag
+-- can be stale only in the harmless direction: one extra Hide.
 local function HideGlow(glow)
-    if glow then glow:Hide() end
+    if glow and glow._fruitplatesGlowShown then
+        glow:Hide()
+        glow._fruitplatesGlowShown = nil
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -102,6 +112,17 @@ local function ResolveHoverFrame(module)
     local plates = module.VisiblePlates
     if not plates then
         hoverFrame = nil
+        return nil
+    end
+
+    -- Pointing at a plate makes its unit the mouseover unit, so with no
+    -- mouseover unit nothing can be hovered. That is most frames, and without
+    -- this check each of them ran both passes below over every plate: the
+    -- cheap one found nothing, and the geometry one then asked the client for
+    -- six or more rectangle values per plate, every frame.
+    if not UnitExists("mouseover") then
+        hoverFrame = nil
+        hoverHeldUntil = 0
         return nil
     end
 
@@ -289,6 +310,11 @@ local function ShowHoverBox(box, anchor, gap, thickness, alpha, r, g, b)
 end
 
 local function ClearHoverVisuals(frame)
+    -- Only the hovered plate ever draws a hover visual, so every other plate
+    -- can skip the six hide checks below. Set by Update_MouseoverHighlight.
+    if not frame._fruitplatesHoverShown then return end
+    frame._fruitplatesHoverShown = nil
+
     HideHoverTexture(frame.Health)
     HideHoverTexture(frame.ClassIcon)
 
@@ -364,7 +390,10 @@ end
 local function HideHighlightFrame(hl)
     HideGlow(hl.HealthGlow)
     HideGlow(hl.IconGlow)
-    hl:Hide()
+    if hl._fruitplatesShown then
+        hl:Hide()
+        hl._fruitplatesShown = nil
+    end
 end
 
 local function SetOutside(frame, anchor, x, y)
@@ -384,7 +413,7 @@ local function ConfigureBackdrop(glow, edgeSize)
     if edgeSize > 14 then edgeSize = 14 end
 
     local key = tostring(edgeSize)
-    if glow._fruitplatesGlowEdgeSize == key then return end
+    if glow._fruitplatesGlowEdgeSize == key then return false end
 
     -- Edge only, no filled center. Gives a real glow without boxing the bar.
     glow:SetBackdrop({
@@ -394,8 +423,13 @@ local function ConfigureBackdrop(glow, edgeSize)
     })
 
     glow._fruitplatesGlowEdgeSize = key
+    return true
 end
 
+-- Runs on every refresh of the target plate (and of the hovered plate in the
+-- Outline Glow style). It used to re-anchor the glow and re-send its level,
+-- colour and alpha every time; re-anchoring makes the client lay the frame out
+-- again. Each value is now sent only when it differs from the last one sent.
 local function ShowGlow(glow, anchor, frame, size, alpha, color)
     if not glow or not anchor then return false end
 
@@ -403,17 +437,38 @@ local function ShowGlow(glow, anchor, frame, size, alpha, color)
     -- If outside padding is smaller than edgeSize, the glow bleeds into the healthbar/missing-health area.
     -- Keep the outside offset tied to edgeSize so bigger glow grows outward instead of inward.
     local edgeSize = math_max(3, size - 2)
-    ConfigureBackdrop(glow, edgeSize)
+    if ConfigureBackdrop(glow, edgeSize) then
+        -- A new backdrop resets its border colour.
+        glow._fruitplatesGlowR = nil
+    end
 
     local level = frame.Health:GetFrameLevel() or frame:GetFrameLevel() or 1
-    glow:SetFrameLevel(math_max(level - 1, 0))
+    level = math_max(level - 1, 0)
+    if glow._fruitplatesGlowLevel ~= level then
+        glow:SetFrameLevel(level)
+        glow._fruitplatesGlowLevel = level
+    end
+
     color = color or {}
-    glow:SetBackdropBorderColor(color.r or 1, color.g or 1, color.b or 1, alpha)
-    glow:SetAlpha(alpha)
+    local r, g, b = color.r or 1, color.g or 1, color.b or 1
+    if glow._fruitplatesGlowR ~= r or glow._fruitplatesGlowG ~= g
+        or glow._fruitplatesGlowB ~= b or glow._fruitplatesGlowA ~= alpha then
+        glow:SetBackdropBorderColor(r, g, b, alpha)
+        glow:SetAlpha(alpha)
+        glow._fruitplatesGlowR, glow._fruitplatesGlowG = r, g
+        glow._fruitplatesGlowB, glow._fruitplatesGlowA = b, alpha
+    end
 
     local outside = edgeSize
-    SetOutside(glow, anchor, outside, outside)
-    glow:Show()
+    if glow._fruitplatesGlowAnchor ~= anchor or glow._fruitplatesGlowOutside ~= outside then
+        SetOutside(glow, anchor, outside, outside)
+        glow._fruitplatesGlowAnchor = anchor
+        glow._fruitplatesGlowOutside = outside
+    end
+
+    -- The real state, not the flag: the totem path can hide a glow directly.
+    if not glow:IsShown() then glow:Show() end
+    glow._fruitplatesGlowShown = true
 
     return true
 end
@@ -496,6 +551,10 @@ function NP:Update_MouseoverHighlight(frame)
         ClearHoverVisuals(frame)
         return
     end
+
+    -- Set before anything is drawn, so ClearHoverVisuals always has the full
+    -- set to take down whichever style ends up showing.
+    frame._fruitplatesHoverShown = true
 
     local health = frame.Health
     local icon = frame.ClassIcon
@@ -683,8 +742,10 @@ function NP:Update_Highlight(frame)
     end
 
     if shown then
-        hl:Show()
-    else
+        if not hl:IsShown() then hl:Show() end
+        hl._fruitplatesShown = true
+    elseif hl._fruitplatesShown then
         hl:Hide()
+        hl._fruitplatesShown = nil
     end
 end
