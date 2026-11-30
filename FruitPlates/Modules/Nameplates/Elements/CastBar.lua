@@ -29,6 +29,9 @@ local PROTECTED_CAST_AURAS = {
 local AURA_MASTERY = 31821
 local CONCENTRATION_AURA = 19746
 
+-- How often a cast in progress re-checks the "do not kick" buffs.
+local CAST_PROTECTED_RECHECK = 0.2
+
 local function ResetCast(castBar)
     castBar.casting = nil
     castBar.channeling = nil
@@ -462,11 +465,11 @@ function NP:Update_CastBar(frame, event, unit)
     end
 
     if not name or not startTime or not endTime then
-        local guid = UnitGUID(unit)
-        local unitName = UnitName(unit)
-        local recentInterrupt = self:GetRecentInterrupt(guid, unitName)
-
         if castBar:IsShown() and (castBar.casting or castBar.channeling) then
+            -- Only a cast that just stopped needs to know whether it was
+            -- kicked. This lookup lowercases the GUID and the name into new
+            -- strings, and it used to run for every idle unit on every pass.
+            local recentInterrupt = self:GetRecentInterrupt(UnitGUID(unit), UnitName(unit))
             if recentInterrupt or event == "UNIT_SPELLCAST_INTERRUPTED" then
                 self:BeginCastHold(castBar, "INTERRUPTED", db)
             elseif event == "UNIT_SPELLCAST_FAILED" then
@@ -487,6 +490,44 @@ function NP:Update_CastBar(frame, event, unit)
 
     startTime = startTime / 1000
     endTime = endTime / 1000
+
+    -- The same cast is already on the bar: its own OnUpdate moves the bar and
+    -- the timer. This path runs on every refresh of a casting unit, and it used
+    -- to rebuild the whole cast each time -- including a scan of up to forty
+    -- buffs for the "do not kick" check. A pushback changes the start or end
+    -- time, so a delayed cast still rebuilds. The buff scan is the one input
+    -- that can change in the middle of a cast, so it is re-checked a few times
+    -- a second instead.
+    if (castBar.casting or castBar.channeling)
+        and castBar._fruitplatesCastUnit == unit
+        and castBar.spellName == name
+        and castBar.startTime == startTime
+        and castBar.endTime == endTime
+        and (castBar.channeling and true or false) == channeling
+        and castBar:IsShown() then
+        local now = GetTime()
+        if not castBar._fruitplatesNextProtectedCheck or now >= castBar._fruitplatesNextProtectedCheck then
+            castBar._fruitplatesNextProtectedCheck = now + CAST_PROTECTED_RECHECK
+            local protectedCast = HasProtectedCastAura(unit)
+            if protectedCast ~= castBar.protectedCast then
+                castBar.protectedCast = protectedCast
+                if castBar.StateText then
+                    if db.showStateText ~= false and protectedCast then
+                        castBar.StateText:SetText("DO NOT KICK")
+                        castBar.StateText:Show()
+                    else
+                        castBar.StateText:SetText("")
+                        castBar.StateText:Hide()
+                    end
+                end
+                self:SetCastBarColor(castBar, protectedCast and "PROTECTED" or nil)
+            end
+        end
+        return
+    end
+
+    castBar._fruitplatesCastUnit = unit
+    castBar._fruitplatesNextProtectedCheck = GetTime() + CAST_PROTECTED_RECHECK
 
     if self.ClearInterruptLockout and self:ClearInterruptLockout(unit) then
         if self.Update_Auras then self:Update_Auras(frame, "new-cast-cleared-lockout", unit) end
