@@ -30,6 +30,7 @@ local OVERLAY = [[Interface\TargetingFrame\UI-TargetingFrame-Flash]]
 NP.CreatedPlates = NP.CreatedPlates or {}
 NP.VisiblePlates = NP.VisiblePlates or {}
 NP.GUIDList = NP.GUIDList or {}
+NP.GUIDByName = NP.GUIDByName or {}
 NP.ENEMY_PLAYER = NP.ENEMY_PLAYER or {}
 NP.FRIENDLY_PLAYER = NP.FRIENDLY_PLAYER or {}
 NP.ENEMY_NPC = NP.ENEMY_NPC or {}
@@ -636,11 +637,32 @@ function NP:GetClassFromHealthBarColor(frame, strictRGB)
     end
 end
 
+-- CleanName runs dozens of times per plate per second (every identity check
+-- cleans both the plate name and the token name), and each call is two pattern
+-- substitutions that allocate new strings. The set of names on screen is small
+-- and repeats constantly, so the result is remembered. The cache is emptied
+-- when it grows past the limit, so a long session cannot make it grow forever.
+local cleanNameCache = {}
+local cleanNameCount = 0
+local CLEAN_NAME_CACHE_LIMIT = 4000
+
 local function CleanName(name)
     if not name then return nil end
-    name = string.gsub(name, "%s*%*?$", "")
-    name = string.gsub(name, "%s%-%s.*$", "")
-    return name
+
+    local cached = cleanNameCache[name]
+    if cached then return cached end
+
+    local clean = string.gsub(name, "%s*%*?$", "")
+    clean = string.gsub(clean, "%s%-%s.*$", "")
+
+    if cleanNameCount >= CLEAN_NAME_CACHE_LIMIT then
+        ClearTable(cleanNameCache)
+        cleanNameCount = 0
+    end
+    cleanNameCache[name] = clean
+    cleanNameCount = cleanNameCount + 1
+
+    return clean
 end
 
 function NP:RefreshNativePlateName(frame)
@@ -870,8 +892,6 @@ function NP:GetUnitInfo(frame)
     local r, g, b = frame.oldHealthBar:GetStatusBarColor()
     r, g, b = tonumber(r) or 0, tonumber(g) or 0, tonumber(b) or 0
 
-    local classGuess = self:GetClassFromHealthBarColor(frame)
-
     -- First honor the old Blizzard reaction colors. This must happen before the
     -- class-color fallback so clear NPC/reaction plates keep their native bucket.
     if r < 0.05 then
@@ -892,16 +912,11 @@ function NP:GetUnitInfo(frame)
         end
     end
 
-    -- Enemy player class-color fallback. Priest class color is bright/white, so
-    -- this must run before the remaining bright fallback.
-    if classGuess then
-        return 3, "ENEMY_PLAYER"
-    end
-
-    if r > 0.80 and g > 0.80 and b > 0.80 then
-        return 3, "ENEMY_PLAYER"
-    end
-
+    -- Everything else is an enemy player: a class-coloured bar, the bright
+    -- priest colour, or anything unrecognised. These used to be three separate
+    -- branches, and the first one paid for a full class-colour match (a second
+    -- native colour read and a loop over every class) on every call, only to
+    -- return the same answer as the other two.
     return 3, "ENEMY_PLAYER"
 end
 
@@ -1718,11 +1733,30 @@ function NP:UpdateArenaCastbarUnit(frame)
 end
 
 
+-- GUIDList only ever grows: every unit you mouse over or target during the
+-- session is added and never removed. Looking a name up used to walk the whole
+-- list, and that lookup runs on every plate show and on every heavy tick of
+-- every player plate without a GUID, so the cost grew with the length of the
+-- session -- an hour in a capital city made every crowded frame slower. This
+-- index answers the same question in one step.
 function NP:GetGUIDByName(name, unitType)
-    if not name then return nil end
-    for guid, info in pairs(self.GUIDList) do
-        if info.name == name and info.unitType == unitType then
-            return guid
+    if not name or not unitType then return nil end
+    local byName = self.GUIDByName[unitType]
+    return byName and byName[name] or nil
+end
+
+-- Rare: a GUID that changes name or type (a renamed pet). If the index still
+-- points at it under the old key, hand that key to another GUID with the same
+-- name and type, if one exists, as the old full scan would have found it.
+local function UnindexGUID(self, guid, oldName, oldType)
+    local byName = oldType and self.GUIDByName[oldType]
+    if not byName or byName[oldName] ~= guid then return end
+
+    byName[oldName] = nil
+    for otherGUID, info in pairs(self.GUIDList) do
+        if otherGUID ~= guid and info.name == oldName and info.unitType == oldType then
+            byName[oldName] = otherGUID
+            return
         end
     end
 end
@@ -2956,9 +2990,20 @@ function NP:CacheUnitGUID(unit)
             if not info then
                 info = {}
                 self.GUIDList[guid] = info
+            elseif info.name ~= name or info.unitType ~= unitType then
+                UnindexGUID(self, guid, info.name, info.unitType)
             end
             info.name = name
             info.unitType = unitType
+
+            if unitType then
+                local byName = self.GUIDByName[unitType]
+                if not byName then
+                    byName = {}
+                    self.GUIDByName[unitType] = byName
+                end
+                byName[name] = guid
+            end
         end
     end
 end
