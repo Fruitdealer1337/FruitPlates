@@ -61,7 +61,7 @@ In arenas, supported totems can also display predicted tick timers through anima
 
 Know when the next Tremor, Cleansing or Earthbind tick is expected.
 
-<img src="gif-media/totem_animation.gif" alt="FruitPlates Totems" width="100">
+<img src="gif-media/totem_animation.gif" alt="FruitPlates Totems" width="150">
 
 ## Absorption
 
@@ -75,7 +75,7 @@ Shield applications, absorbed damage and overlapping effects are then tracked th
 
 The values are estimates, not exact server-side amounts. No live Armory requests or external dependencies are required.
 
-<img src="gif-media/absorption.gif" alt="FruitPlates absorption" width="200">
+<img src="gif-media/absorption.gif" alt="FruitPlates absorption" width="280">
 
 ## Configuration
 
