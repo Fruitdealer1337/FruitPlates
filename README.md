@@ -36,7 +36,7 @@ No more editing Lua files. Simply click an aura group in the configuration previ
 <img src="gif-media/Auras.gif" alt="FruitPlates buffs and debuffs" width="280">
 
 
-<img src="gif-media/aura_managed.png" alt="FruitPlates Aura Manager" width="600">
+<img src="gif-media/aura_managed.png" alt="FruitPlates Aura Manager" width="750">
 
 ## Castbars
 
