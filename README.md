@@ -89,7 +89,7 @@ The resizable configuration window includes live nameplate previews, interactive
 
 Open the configuration with `/fp`.
 
-<img src="gif-media/gui.gif" alt="FruitPlates configuration GUI" width="600">
+<img src="gif-media/gui.gif" alt="FruitPlates configuration GUI" width="750">
 
 
 ---
