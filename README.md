@@ -55,7 +55,7 @@ Track enemy arena castbars without targeting the enemy, including interrupted ca
     <td><img src="gif-media/canceled.gif" alt="Canceled castbar" width="200"></td>
   </tr>
 </table>
--->
+
 
 ## Totems
 
@@ -113,6 +113,6 @@ When a unit cannot be reliably identified, FruitPlates prefers missing informati
 
 ## Special thanks
 
-**Asuri** — for his enormous support throughout the project, providing textures, class icons, ideas, testing and the inspiration behind several features.
+**Asuri**  for his enormous support throughout the project, providing textures, class icons, ideas, testing and the inspiration behind several features.
 
 And everyone who has been testing FruitPlates throughout its beta.
