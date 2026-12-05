@@ -34,9 +34,9 @@ No more editing Lua files. Simply click an aura group in the configuration previ
 
 
 <img src="gif-media/Auras.gif" alt="FruitPlates buffs and debuffs" width="280">
--->
 
-<img src="gif-media/aura_managed.png" alt="FruitPlates Aura Manager" width="300">
+
+<img src="gif-media/aura_managed.png" alt="FruitPlates Aura Manager" width="600">
 
 ## Castbars
 
@@ -90,7 +90,7 @@ The resizable configuration window includes live nameplate previews, interactive
 Open the configuration with `/fp`.
 
 <img src="gif-media/gui.gif" alt="FruitPlates configuration GUI" width="600">
--->
+
 
 ---
 
