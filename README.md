@@ -8,7 +8,7 @@ No awesomeWotLK or external dependencies required.
 
 [Download FruitPlates](https://github.com/Fruitdealer1337/FruitPlates/releases/latest)
 
-<img src="gif-media/arenashowcase1.gif" alt="FruitPlates nameplates in live arena" width="250">   <img src="gif-media/arenshowcase2.gif" alt="FruitPlates nameplates in live arena2" width="250">
+<img src="gif-media/arenashowcase1.gif" alt="FruitPlates nameplates in live arena" width="320">   <img src="gif-media/arenshowcase2.gif" alt="FruitPlates nameplates in live arena2" width="320">
 
 ---
 
@@ -18,8 +18,7 @@ Customize enemy players, friendly players, NPCs and pets independently.
 
 Choose between Classic, Rounded and Rounded with Shadow styles, alongside various healthbar textures, class icons, health text formats and target highlights.
 
-<!-- Add classic.png to gif-media to restore the side-by-side Classic showcase. -->
-<img src="gif-media/rounded.png" alt="FruitPlates Rounded" width="200">
+<img src="gif-media/rounded.png" alt="FruitPlates Rounded" width="300">   <img src="gif-media/classic.png" alt="FruitPlates Classic" width="300">
 
 ## Buffs & Debuffs
 
@@ -33,7 +32,7 @@ FruitPlates comes with over 300 preconfigured spell IDs and a fully customizable
 
 No more editing Lua files. Simply click an aura group in the configuration preview to customize it.
 
-<!-- Restore once gif-media/Auras.gif has been uploaded:
+
 <img src="gif-media/Auras.gif" alt="FruitPlates buffs and debuffs" width="280">
 -->
 
@@ -43,7 +42,7 @@ No more editing Lua files. Simply click an aura group in the configuration previ
 
 Track enemy arena castbars without targeting the enemy, including interrupted casts, canceled casts and uninterruptible spells.
 
-<!-- Restore once interrupt.gif, donotkick.gif and canceled.gif have been uploaded to gif-media:
+
 <table>
   <tr>
     <td align="center"><strong>Interrupted</strong></td>
@@ -66,7 +65,7 @@ In arenas, supported totems can also display predicted tick timers through anima
 
 Know when the next Tremor, Cleansing or Earthbind tick is expected.
 
-<img src="gif-media/totem_animation.gif" alt="FruitPlates Totems" width="100">
+<img src="gif-media/totem_animation.gif" alt="FruitPlates Totems" width="150">
 
 ## Absorption
 
@@ -80,7 +79,7 @@ Shield applications, absorbed damage and overlapping effects are then tracked th
 
 The values are estimates, not exact server-side amounts. No live Armory requests or external dependencies are required.
 
-<img src="gif-media/absorption.gif" alt="FruitPlates absorption" width="200">
+<img src="gif-media/absorption.gif" alt="FruitPlates absorption" width="300">
 
 ## Configuration
 
@@ -90,7 +89,6 @@ The resizable configuration window includes live nameplate previews, interactive
 
 Open the configuration with `/fp`.
 
-<!-- Restore once gif-media/gui.gif has been uploaded:
 <img src="gif-media/gui.gif" alt="FruitPlates configuration GUI" width="600">
 -->
 
