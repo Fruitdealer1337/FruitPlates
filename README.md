@@ -69,7 +69,7 @@ FruitPlates brings a modern-style absorption overlay to the 3.3.5a client.
 
 Since WotLK does not expose exact remaining absorption values, FruitPlates estimates them using spell coefficients, talent and glyph modifiers, and spell power data collected from Warmane's Season 8 arena ladder.
 
-The initial research covered 166 characters, with 120 profiles passing our PvP stat filter.
+The initial research covered 166 characters, with 120 profiles.
 
 Shield applications, absorbed damage and overlapping effects are then tracked through the combat log to estimate remaining absorption in real time.
 
