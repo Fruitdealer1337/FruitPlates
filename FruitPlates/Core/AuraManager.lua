@@ -309,6 +309,7 @@ function M:MakeRow(i)
     row.settings=button(row,"Edit",38,24,function() if row.entry then M:OpenEffect(row.entry) end end); row.settings:SetPoint("RIGHT",row,"RIGHT",-37,0)
     row.remove=button(row,"X",30,24,function()
         local e=row.entry; if not e then return end
+        if M.effectWindow and M.effectWindow:IsShown() then M.effectWindow:Hide() end
         if M.group=="friendlyBlacklist" then
             FP:SetFriendlyAuraBlocked(e.ids,e.nameRule,false)
             Config.auraPreviewSpell=nil; M:RefreshAuras(); M:Refresh()
@@ -320,7 +321,10 @@ function M:MakeRow(i)
         elseif e.nameRule then db().blacklist.names[e.nameRule]=false; FP:UnblockAuraRules(e.ids); M:RefreshAuras(); M:Refresh()
         elseif M.group=="blacklist" then
             FP:UnblockAuraRules(e.ids); M:RefreshAuras(); M:Refresh()
-        else M:Changed(e.ids,{group="blacklist"}) end
+        else
+            FP:RemoveAuraRules(e.ids)
+            Config.auraPreviewSpell=nil; M:RefreshAuras(); M:Refresh()
+        end
     end); row.remove:SetPoint("RIGHT",row,"RIGHT",-3,0)
     row:EnableMouseWheel(true); row:SetScript("OnMouseWheel",function(_,d) M.offset=(M.offset or 0)-d*3; M:ShowRows() end)
     row:EnableMouse(true); row:SetScript("OnEnter",function()
@@ -338,6 +342,10 @@ function M:MakeRow(i)
             if e.nameRule then GameTooltip:AddLine("Legacy name whitelist: all matching names are allowed.",.75,.75,.75,true) end
         elseif M.group=="friendlyBlacklist" then
             GameTooltip:AddLine("X unblocks this entry. Only whitelisted auras can show.",.2,.95,.65,true)
+        elseif M.group=="blacklist" then
+            GameTooltip:AddLine("X unblocks this entry.",.2,.95,.65,true)
+        else
+            GameTooltip:AddLine("X removes the assignment. Use Group > Blacklist to block.",.2,.95,.65,true)
         end
         GameTooltip:Show()
     end); row:SetScript("OnLeave",function() GameTooltip:Hide() end)
@@ -361,7 +369,7 @@ function M:ShowRows()
         else row:Hide() end
     end
     for i=count+1,#self.rows do self.rows[i].entry=nil; self.rows[i]:Hide() end
-    self.status:SetText(#list.." entries"..(isBlacklistGroup(self.group) and "  |  X unblocks an entry" or self.group=="friendly" and "  |  Block hides  |  X removes from whitelist" or "  |  MAX is highest  |  X blocks a spell"))
+    self.status:SetText(#list.." entries"..(isBlacklistGroup(self.group) and "  |  X unblocks an entry" or self.group=="friendly" and "  |  Block hides  |  X removes from whitelist" or "  |  MAX is highest  |  X removes a spell"))
 end
 local layoutFields={{"size","Icon size",8,80,1},{"maxIcons","Maximum icons",1,10,1},{"spacing","Icon spacing",0,20,1},{"xOffset","Horizontal offset",-200,200,0.1},{"yOffset","Vertical offset",-150,200,0.1},{"durationSize","Duration font size",6,30,1},{"stackSize","Stack font size",1,30,1},{"textX","Timer X",-40,40,0.1},{"textY","Timer Y",-40,40,0.1}}
 local function layoutValue(v, value)

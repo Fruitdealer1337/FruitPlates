@@ -45,9 +45,12 @@ end
 function FP:CompileAuraRules()
     local manager = database()
     local result = {}
-    for id, rule in pairs(factory) do result[id] = self:CopyTable(rule) end
+    local removed = type(manager.removed) == "table" and manager.removed or {}
+    for id, rule in pairs(factory) do
+        if not removed[id] then result[id] = self:CopyTable(rule) end
+    end
     for id, rule in pairs(manager.overrides) do
-        if type(id)=="number" and type(rule)=="table" then
+        if type(id)=="number" and type(rule)=="table" and (not removed[id] or rule.group=="blacklist") then
             local dest = result[id] or {group="bottom", priority=50}
             local group = rule.group
             if group == nil then group = dest.group end
@@ -74,13 +77,29 @@ function FP:EditAuraRules(ids, changes)
             if db.blacklist.nameExceptions then db.blacklist.nameExceptions[id]=nil end
         end
         for k,v in pairs(changes) do override[k]=type(v)=="table" and self:CopyTable(v) or v end
-        if changes.group and changes.group~="blacklist" then db.blacklist.spells[id]=false end
+        if changes.group and changes.group~="blacklist" then
+            db.blacklist.spells[id]=false
+            if groups[changes.group] and type(manager.removed)=="table" then manager.removed[id]=nil end
+        end
+    end
+    self:CompileAuraRules()
+end
+-- Keep deleted factory assignments absent until explicitly added or reset.
+function FP:RemoveAuraRules(ids)
+    local manager = database()
+    if type(manager.removed) ~= "table" then manager.removed = {} end
+    for _, id in ipairs(ids) do
+        manager.overrides[id] = nil
+        manager.removed[id] = factory[id] and true or nil
     end
     self:CompileAuraRules()
 end
 function FP:ResetAuraRules(ids)
     local manager = database()
-    for _, id in ipairs(ids) do manager.overrides[id]=nil end
+    for _, id in ipairs(ids) do
+        manager.overrides[id]=nil
+        if type(manager.removed)=="table" then manager.removed[id]=nil end
+    end
     self:CompileAuraRules()
 end
 function FP:GetAuraManagerDB() return database() end
