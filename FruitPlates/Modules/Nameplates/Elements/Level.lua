@@ -2,6 +2,7 @@ local FP = _G.FruitPlates
 local NP = FP:GetModule("NamePlates")
 
 function NP:Update_Level(frame)
+    if frame and frame.isTotemPlate then return end
     local unitDB = self:GetLayoutUnitDB(frame)
     local db = unitDB and unitDB.level
     if not db or not db.enable then
@@ -67,6 +68,7 @@ function NP:Update_Level(frame)
 end
 
 function NP:Configure_Level(frame)
+    if frame and frame.isTotemPlate then return end
     local unitDB = self:GetLayoutUnitDB(frame)
     local db = unitDB and unitDB.level
     if not db then return end

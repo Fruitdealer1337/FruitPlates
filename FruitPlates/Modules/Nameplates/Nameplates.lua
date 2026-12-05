@@ -1359,6 +1359,8 @@ end
 function NP:UpdateElement_All(frame)
     self:BumpPerf("fullUpdates")
 
+    if self:Update_TotemIcon(frame) then return end
+
     self:Update_HealthBar(frame)
     self:Configure_HealthBar(frame)
     self:Update_Health(frame)
@@ -1377,7 +1379,6 @@ function NP:UpdateElement_All(frame)
     self:Update_RaidIcon(frame)
     self:Update_ClassIcon(frame)
     self:Update_Highlight(frame)
-    self:Update_TotemIcon(frame)
 
     if self.Configure_Auras then self:Configure_Auras(frame) end
     if self.Update_Auras then self:Update_Auras(frame, "full-update") end
@@ -1391,6 +1392,22 @@ function NP:EnsureUnitTypeLayout(frame)
     -- NPC identity may remain ENEMY_NPC while layout borrows Enemy Plate or
     -- Friendly NPC settings depending on native reaction/proven attackability.
     local layoutType = self:GetLayoutUnitType(frame) or frame.UnitType
+    -- Totems own their layout even if the underlying NPC bucket is unchanged.
+    local wasTotem = frame.isTotemPlate
+    local totem = self:GetTotemInfoByName(frame.UnitName)
+    if wasTotem or totem then
+        local oldIcon, oldMini = frame.showTotemIcon, frame.showTotemNameplate
+        local changed = frame.LayoutUnitType ~= layoutType
+        frame.LayoutUnitType = layoutType
+        if totem then self:Update_TotemIcon(frame, totem)
+        else self:UpdateElement_All(frame) end
+        if changed or wasTotem ~= frame.isTotemPlate or oldIcon ~= frame.showTotemIcon or oldMini ~= frame.showTotemNameplate then
+            local plate = frame:GetParent()
+            if plate then self:SetSize(plate) end
+            self:SetPlateFrameLevel(frame, frame.isTarget)
+        end
+        return true
+    end
     if frame.LayoutUnitType == layoutType then
         return false
     end
@@ -1555,7 +1572,8 @@ function NP:OnShow(isConfig, dontHideHighlight)
     frame.isMouseover = NP:IsUnitPlate(frame, "mouseover")
 
     local layoutType = NP:GetLayoutUnitType(frame) or frame.UnitType
-    if oldUnitType ~= frame.UnitType or oldLayoutType ~= layoutType or isConfig then
+    if oldUnitType ~= frame.UnitType or oldLayoutType ~= layoutType or isConfig
+        or frame.isTotemPlate or NP:GetTotemInfoByName(frame.UnitName) then
         NP:UpdateElement_All(frame)
     else
         NP:Update_Health(frame)
@@ -1753,7 +1771,8 @@ function NP:RefreshPlateAfterTokenTypeChange(frame, oldType, reason)
     if not frame then return false end
 
     local layoutType = self:GetLayoutUnitType(frame) or frame.UnitType
-    if oldType == frame.UnitType and frame.LayoutUnitType == layoutType then return false end
+    local totemChanged = (frame.isTotemPlate == true) ~= (self:GetTotemInfoByName(frame.UnitName) ~= nil)
+    if oldType == frame.UnitType and frame.LayoutUnitType == layoutType and not totemChanged then return false end
 
     frame.LayoutUnitType = nil
     self:UpdateElement_All(frame)
@@ -1788,6 +1807,7 @@ function NP:SetTargetFrame(frame)
     end
 
     if wasTarget ~= frame.isTarget then
+        if frame.isTotemPlate and self:GetTotemInfoByName(frame.UnitName) then self:Update_TotemIcon(frame) end
         self:SetPlateFrameLevel(frame, frame.isTarget)
         self:Update_Highlight(frame)
         self:Update_CastBar(frame, nil, frame.unit or frame.castbarUnit)
@@ -1797,6 +1817,7 @@ end
 
 function NP:RefreshMouseoverResolvedVisuals(frame, reason)
     if not frame then return end
+    if frame.isTotemPlate then self:Update_TotemIcon(frame); return end
 
     -- Mouseover token application can resolve a friendly player's class/GUID
     -- without changing UnitType/LayoutUnitType. Do the visible class-color/icon
@@ -2095,7 +2116,6 @@ function NP:OnCreated(plate)
 
     unitFrame.Name = self:Construct_Name(unitFrame)
     unitFrame.Level = self:Construct_Level(unitFrame)
-    unitFrame.TotemIcon = self:Construct_TotemIcon(unitFrame)
     unitFrame.CastBar = self:Construct_CastBar(unitFrame)
     unitFrame.Highlight = self:Construct_Highlight(unitFrame)
     unitFrame.ClassIcon = self:Construct_ClassIcon(unitFrame)
@@ -2238,7 +2258,8 @@ function NP:ForceRefreshUnitPlate(unit, reason)
             local applied = self:ApplyUnitTokenStrict(frame, unit)
             if applied then
                 local layoutType = self:GetLayoutUnitType(frame) or frame.UnitType
-                if oldType ~= frame.UnitType or frame.LayoutUnitType ~= layoutType then
+                if oldType ~= frame.UnitType or frame.LayoutUnitType ~= layoutType
+                    or frame.isTotemPlate or self:GetTotemInfoByName(frame.UnitName) then
                     frame.LayoutUnitType = nil
                     self:UpdateElement_All(frame)
                     local plate = frame:GetParent()
@@ -2290,6 +2311,7 @@ function NP:RefreshTargetHighlightsNow()
             end
 
             if wasTarget ~= isTarget then
+                if frame.isTotemPlate and self:GetTotemInfoByName(frame.UnitName) then self:Update_TotemIcon(frame) end
                 self:SetPlateFrameLevel(frame, isTarget)
                 self:Update_Highlight(frame)
                 self:Update_CastBar(frame, nil, frame.unit or frame.castbarUnit)
@@ -2322,6 +2344,9 @@ function NP:UPDATE_MOUSEOVER_UNIT()
                 self:Clear_Auras(frame)
             end
             self:SetMouseoverFrame(frame)
+            if (frame.isTotemPlate == true) ~= (self:GetTotemInfoByName(frame.UnitName) ~= nil) then
+                self:EnsureUnitTypeLayout(frame)
+            end
             if self.Update_Auras then self:Update_Auras(frame, "mouseover-event") end
         end
     end

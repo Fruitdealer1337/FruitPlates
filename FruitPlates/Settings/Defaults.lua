@@ -274,6 +274,16 @@ FP.Defaults = {
             enable = true,
             nameplate = {
                 style = "CLASSIC",
+                statusbar = "INHERIT",
+                highlight = {
+                    enable = false,
+                    style = "CLASSIC",
+                    mode = "HEALTHBAR",
+                    nonTargetAlpha = 0.45,
+                    padding = 7,
+                    alpha = 0.85,
+                    color = {r = 1, g = 1, b = 1},
+                },
                 enemyColor = { b = 0.12, g = 0.16, r = 0.55 },
                 friendlyColor = { b = 0.14, g = 0.45, r = 0.12 },
                 height = 7,

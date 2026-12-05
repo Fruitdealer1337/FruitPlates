@@ -424,6 +424,7 @@ function NP:Construct_Auras(frame)
 end
 
 function NP:Configure_Auras(frame)
+    if frame and frame.isTotemPlate then return end
     if not frame or not frame.Auras then return end
 
     local db
@@ -911,12 +912,8 @@ function NP:Update_Auras_Priority(frame, records, db, unitDB, unit)
 end
 
 function NP:Update_Auras(frame, reason, eventUnit)
+    if frame and frame.isTotemPlate then return end
     if not frame or not frame.Auras then return end
-
-    if frame.isTotemPlate and self.db and self.db.totems and self.db.totems.enable == false then
-        self:Clear_Auras(frame)
-        return
-    end
 
     if self.AuraTestEnabled and self.AuraTestFrame == frame then
         self:UpdateAuraTest()

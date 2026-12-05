@@ -73,6 +73,7 @@ local function GetArenaNumberFromUnit(unit)
 end
 
 function NP:Update_Name(frame)
+    if frame and frame.isTotemPlate then return end
     local unitDB = self:GetLayoutUnitDB(frame)
     local db = unitDB and unitDB.name
     if not db then
@@ -197,6 +198,7 @@ function NP:Update_Name(frame)
 end
 
 function NP:Configure_Name(frame)
+    if frame and frame.isTotemPlate then return end
     local unitDB = self:GetLayoutUnitDB(frame)
     local db = unitDB and unitDB.name
     if not db then return end

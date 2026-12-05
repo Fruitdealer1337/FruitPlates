@@ -548,6 +548,7 @@ function Config:CreateSlider(parent, label, desc, x, y, minV, maxV, step, getVal
     end
 
     local function fmt(v)
+        if step == 0.1 then return string.format("%.1f", v) end
         if step and step < 1 then return string.format("%.2f", v) end
         return tostring(math.floor(v + 0.5))
     end
@@ -1274,10 +1275,10 @@ function Config:BuildPlateTextTab(group)
         self:CreateDropdown(p, "Name Anchor", nil, 300, row1, 150, TEXT_ANCHORS,
             function() return first().name.anchor or "LEFT" end,
             function(v) each(function(db) db.name.anchor = v end) end)
-        self:CreateSlider(p, "Name X", nil, 24, row2, -100, 100, 1,
+        self:CreateSlider(p, "Name X", nil, 24, row2, -100, 100, 0.1,
             function() return first().name.xOffset or 0 end,
             function(v) each(function(db) db.name.xOffset = v end) end)
-        self:CreateSlider(p, "Name Y", "0 is the default text baseline.", 300, row2, -60, 60, 1,
+        self:CreateSlider(p, "Name Y", "0 is the default text baseline.", 300, row2, -60, 60, 0.1,
             function() return first().name.yOffset or 0 end,
             function(v) each(function(db) db.name.yOffset = v end) end)
         self:CreateColorPicker(p, "Name Color", nil, 24, nameColorRow,
@@ -1300,10 +1301,10 @@ function Config:BuildPlateTextTab(group)
         self:CreateDropdown(p, "Level Anchor", nil, 300, row3, 150, TEXT_ANCHORS,
             function() return first().level.anchor or "RIGHT" end,
             function(v) each(function(db) db.level.anchor = v end) end)
-        self:CreateSlider(p, "Level X", nil, 24, row4, -100, 100, 1,
+        self:CreateSlider(p, "Level X", nil, 24, row4, -100, 100, 0.1,
             function() return first().level.xOffset or 0 end,
             function(v) each(function(db) db.level.xOffset = v end) end)
-        self:CreateSlider(p, "Level Y", "0 is the default text baseline.", 300, row4, -60, 60, 1,
+        self:CreateSlider(p, "Level Y", "0 is the default text baseline.", 300, row4, -60, 60, 0.1,
             function() return first().level.yOffset or 0 end,
             function(v) each(function(db) db.level.yOffset = v end) end)
         self:CreateColorPicker(p, "Level Color", nil, 24, levelColorRow,
@@ -1357,10 +1358,10 @@ function Config:BuildPlateIconsTab(group)
         self:CreateSlider(p, "Raid Size", nil, 24, y - 10, 8, 48, 1,
             function() return db.raidIcons[family .. "Size"] or db.raidIcons.size or db.size or 18 end,
             function(v) db.raidIcons[family .. "Size"] = v end)
-        self:CreateSlider(p, "Raid X", nil, 300, y - 10, -100, 100, 1,
+        self:CreateSlider(p, "Raid X", nil, 300, y - 10, -100, 100, 0.1,
             function() return OffsetGet(db.raidIcons, "X", db.xOffset or 0) end,
             function(v) OffsetSet(db.raidIcons, "X", v) end)
-        self:CreateSlider(p, "Raid Y", nil, 24, y - 84, -80, 100, 1,
+        self:CreateSlider(p, "Raid Y", nil, 24, y - 84, -80, 100, 0.1,
             function() return OffsetGet(db.raidIcons, "Y", db.yOffset or 10) end,
             function(v) OffsetSet(db.raidIcons, "Y", v) end)
         y = y - 190
@@ -1375,10 +1376,10 @@ function Config:BuildPlateIconsTab(group)
         self:CreateSlider(p, "Zoom In", nil, 300, y - 10, 0, 20, 1,
             function() return db.classIcons[family .. "Zoom"] or db.classIcons.zoom or 0 end,
             function(v) db.classIcons[family .. "Zoom"] = v end)
-        self:CreateSlider(p, "Class X", nil, 24, y - 84, -100, 100, 1,
+        self:CreateSlider(p, "Class X", nil, 24, y - 84, -100, 100, 0.1,
             function() return OffsetGet(db.classIcons, "X", db.xOffset or 0) end,
             function(v) OffsetSet(db.classIcons, "X", v) end)
-        self:CreateSlider(p, "Class Y", nil, 300, y - 84, -80, 100, 1,
+        self:CreateSlider(p, "Class Y", nil, 300, y - 84, -80, 100, 0.1,
             function() return OffsetGet(db.classIcons, "Y", db.yOffset or 10) end,
             function(v) OffsetSet(db.classIcons, "Y", v) end)
         y = y - 190
@@ -1640,10 +1641,10 @@ function Config:BuildNPCPetTextTab()
         self:CreateDropdown(p, "NPC Name Anchor", nil, 300, row1, 150, TEXT_ANCHORS,
             function() return npc().name.anchor or "LEFT" end,
             function(v) eachNPC(function(db) db.name.anchor = v end) end)
-        self:CreateSlider(p, "NPC Name X", nil, 24, row2, -100, 100, 1,
+        self:CreateSlider(p, "NPC Name X", nil, 24, row2, -100, 100, 0.1,
             function() return npc().name.xOffset or 0 end,
             function(v) eachNPC(function(db) db.name.xOffset = v end) end)
-        self:CreateSlider(p, "NPC Name Y", nil, 300, row2, -60, 60, 1,
+        self:CreateSlider(p, "NPC Name Y", nil, 300, row2, -60, 60, 0.1,
             function() return npc().name.yOffset or 0 end,
             function(v) eachNPC(function(db) db.name.yOffset = v end) end)
         self:CreateColorPicker(p, "NPC Name Color", nil, 24, nameColorRow,
@@ -1657,10 +1658,10 @@ function Config:BuildNPCPetTextTab()
         self:CreateSlider(p, "NPC Level Size", nil, 24, row3, 6, 28, 1,
             function() return npc().level.fontSize or 9 end,
             function(v) eachNPC(function(db) db.level.fontSize = v end) end)
-        self:CreateSlider(p, "NPC Level X", nil, 300, row3, -100, 100, 1,
+        self:CreateSlider(p, "NPC Level X", nil, 300, row3, -100, 100, 0.1,
             function() return npc().level.xOffset or 0 end,
             function(v) eachNPC(function(db) db.level.xOffset = v end) end)
-        self:CreateSlider(p, "NPC Level Y", nil, 24, row4, -60, 60, 1,
+        self:CreateSlider(p, "NPC Level Y", nil, 24, row4, -60, 60, 0.1,
             function() return npc().level.yOffset or 0 end,
             function(v) eachNPC(function(db) db.level.yOffset = v end) end)
         self:CreateColorPicker(p, "NPC Level Color", nil, 300, row4,
@@ -1688,10 +1689,10 @@ function Config:BuildNPCPetTextTab()
         self:CreateDropdown(p, "Pet Name Anchor", nil, 300, row1, 150, TEXT_ANCHORS,
             function() return pet().name.anchor or "LEFT" end,
             function(v) eachPet(function(db) db.name.anchor = v end) end)
-        self:CreateSlider(p, "Pet Name X", nil, 24, row2, -100, 100, 1,
+        self:CreateSlider(p, "Pet Name X", nil, 24, row2, -100, 100, 0.1,
             function() return pet().name.xOffset or 0 end,
             function(v) eachPet(function(db) db.name.xOffset = v end) end)
-        self:CreateSlider(p, "Pet Name Y", nil, 300, row2, -60, 60, 1,
+        self:CreateSlider(p, "Pet Name Y", nil, 300, row2, -60, 60, 0.1,
             function() return pet().name.yOffset or 0 end,
             function(v) eachPet(function(db) db.name.yOffset = v end) end)
         self:CreateColorPicker(p, "Pet Name Color", nil, 24, nameColorRow,
@@ -1705,10 +1706,10 @@ function Config:BuildNPCPetTextTab()
         self:CreateSlider(p, "Pet Level Size", nil, 24, row3, 6, 28, 1,
             function() return pet().level.fontSize or 9 end,
             function(v) eachPet(function(db) db.level.fontSize = v end) end)
-        self:CreateSlider(p, "Pet Level X", nil, 300, row3, -100, 100, 1,
+        self:CreateSlider(p, "Pet Level X", nil, 300, row3, -100, 100, 0.1,
             function() return pet().level.xOffset or 0 end,
             function(v) eachPet(function(db) db.level.xOffset = v end) end)
-        self:CreateSlider(p, "Pet Level Y", nil, 24, row4, -60, 60, 1,
+        self:CreateSlider(p, "Pet Level Y", nil, 24, row4, -60, 60, 0.1,
             function() return pet().level.yOffset or 0 end,
             function(v) eachPet(function(db) db.level.yOffset = v end) end)
         self:CreateColorPicker(p, "Pet Level Color", nil, 300, row4,
@@ -1740,10 +1741,10 @@ function Config:BuildNPCPetIconsTab()
         self:CreateSlider(p, "NPC Raid Size", nil, 24, y - 10, 8, 48, 1,
             function() return db.raidIcons.npcSize or db.raidIcons.size or db.size or 18 end,
             function(v) db.raidIcons.npcSize = v end)
-        self:CreateSlider(p, "NPC Raid X", nil, 300, y - 10, -100, 100, 1,
+        self:CreateSlider(p, "NPC Raid X", nil, 300, y - 10, -100, 100, 0.1,
             function() return db.raidIcons.npcXOffset or db.raidIcons.xOffset or db.xOffset or 0 end,
             function(v) db.raidIcons.npcXOffset = v end)
-        self:CreateSlider(p, "NPC Raid Y", nil, 24, y - 84, -80, 100, 1,
+        self:CreateSlider(p, "NPC Raid Y", nil, 24, y - 84, -80, 100, 0.1,
             function() return db.raidIcons.npcYOffset or db.raidIcons.yOffset or db.yOffset or 10 end,
             function(v) db.raidIcons.npcYOffset = v end)
         y = y - 190
@@ -1755,10 +1756,10 @@ function Config:BuildNPCPetIconsTab()
         self:CreateSlider(p, "Pet Raid Size", nil, 24, y - 10, 8, 48, 1,
             function() return db.raidIcons.petSize or db.raidIcons.npcSize or db.raidIcons.size or db.size or 18 end,
             function(v) db.raidIcons.petSize = v end)
-        self:CreateSlider(p, "Pet Raid X", nil, 300, y - 10, -100, 100, 1,
+        self:CreateSlider(p, "Pet Raid X", nil, 300, y - 10, -100, 100, 0.1,
             function() return db.raidIcons.petXOffset or db.raidIcons.npcXOffset or db.raidIcons.xOffset or db.xOffset or 0 end,
             function(v) db.raidIcons.petXOffset = v end)
-        self:CreateSlider(p, "Pet Raid Y", nil, 24, y - 84, -80, 100, 1,
+        self:CreateSlider(p, "Pet Raid Y", nil, 24, y - 84, -80, 100, 0.1,
             function() return db.raidIcons.petYOffset or db.raidIcons.npcYOffset or db.raidIcons.yOffset or db.yOffset or 10 end,
             function(v) db.raidIcons.petYOffset = v end)
         y = y - 190
@@ -1905,10 +1906,10 @@ function Config:BuildEnemyPlateTextTab()
         self:CreateDropdown(p, "Name Anchor", nil, 300, row1, 150, TEXT_ANCHORS,
             function() return first().name.anchor or "LEFT" end,
             function(v) each(function(db) db.name.anchor = v end) end)
-        self:CreateSlider(p, "Name X", nil, 24, row2, -100, 100, 1,
+        self:CreateSlider(p, "Name X", nil, 24, row2, -100, 100, 0.1,
             function() return first().name.xOffset or 0 end,
             function(v) each(function(db) db.name.xOffset = v end) end)
-        self:CreateSlider(p, "Name Y", "0 is the default text baseline.", 300, row2, -60, 60, 1,
+        self:CreateSlider(p, "Name Y", "0 is the default text baseline.", 300, row2, -60, 60, 0.1,
             function() return first().name.yOffset or 0 end,
             function(v) each(function(db) db.name.yOffset = v end) end)
         self:CreateColorPicker(p, "Name Color", nil, 24, nameColorRow,
@@ -1931,10 +1932,10 @@ function Config:BuildEnemyPlateTextTab()
         self:CreateDropdown(p, "Level Anchor", nil, 300, row3, 150, TEXT_ANCHORS,
             function() return first().level.anchor or "RIGHT" end,
             function(v) each(function(db) db.level.anchor = v end) end)
-        self:CreateSlider(p, "Level X", nil, 24, row4, -100, 100, 1,
+        self:CreateSlider(p, "Level X", nil, 24, row4, -100, 100, 0.1,
             function() return first().level.xOffset or 0 end,
             function(v) each(function(db) db.level.xOffset = v end) end)
-        self:CreateSlider(p, "Level Y", "0 is the default text baseline.", 300, row4, -60, 60, 1,
+        self:CreateSlider(p, "Level Y", "0 is the default text baseline.", 300, row4, -60, 60, 0.1,
             function() return first().level.yOffset or 0 end,
             function(v) each(function(db) db.level.yOffset = v end) end)
         self:CreateColorPicker(p, "Level Color", nil, 24, levelColorRow,
@@ -1988,10 +1989,10 @@ function Config:BuildEnemyPlateIconsTab()
         self:CreateSlider(p, "Raid Size", nil, 24, y - 10, 8, 48, 1,
             function() return db.raidIcons[family .. "Size"] or db.raidIcons.size or db.size or 18 end,
             function(v) db.raidIcons[family .. "Size"] = v end)
-        self:CreateSlider(p, "Raid X", nil, 300, y - 10, -100, 100, 1,
+        self:CreateSlider(p, "Raid X", nil, 300, y - 10, -100, 100, 0.1,
             function() return OffsetGet(db.raidIcons, "X", db.xOffset or 0) end,
             function(v) OffsetSet(db.raidIcons, "X", v) end)
-        self:CreateSlider(p, "Raid Y", nil, 24, y - 84, -80, 100, 1,
+        self:CreateSlider(p, "Raid Y", nil, 24, y - 84, -80, 100, 0.1,
             function() return OffsetGet(db.raidIcons, "Y", db.yOffset or 10) end,
             function(v) OffsetSet(db.raidIcons, "Y", v) end)
         y = y - 190
@@ -2006,10 +2007,10 @@ function Config:BuildEnemyPlateIconsTab()
         self:CreateSlider(p, "Zoom In", nil, 300, y - 10, 0, 20, 1,
             function() return db.classIcons[family .. "Zoom"] or db.classIcons.zoom or 0 end,
             function(v) db.classIcons[family .. "Zoom"] = v end)
-        self:CreateSlider(p, "Class X", nil, 24, y - 84, -100, 100, 1,
+        self:CreateSlider(p, "Class X", nil, 24, y - 84, -100, 100, 0.1,
             function() return OffsetGet(db.classIcons, "X", db.xOffset or 0) end,
             function(v) OffsetSet(db.classIcons, "X", v) end)
-        self:CreateSlider(p, "Class Y", nil, 300, y - 84, -80, 100, 1,
+        self:CreateSlider(p, "Class Y", nil, 300, y - 84, -80, 100, 0.1,
             function() return OffsetGet(db.classIcons, "Y", db.yOffset or 10) end,
             function(v) OffsetSet(db.classIcons, "Y", v) end)
         y = y - 190
@@ -2127,10 +2128,10 @@ function Config:BuildCastBar()
             self:CreateSlider(p, "Height", nil, 300, y - 10, 3, 28, 1,
                 function() return first().height or 8 end,
                 function(v) each(function(cb) cb.height = v end) end)
-            self:CreateSlider(p, "Cast Bar X", nil, 24, y - 84, -100, 100, 1,
+            self:CreateSlider(p, "Cast Bar X", nil, 24, y - 84, -100, 100, 0.1,
                 function() return first().xOffset or 0 end,
                 function(v) each(function(cb) cb.xOffset = v end) end)
-            self:CreateSlider(p, "Cast Bar Y", nil, 300, y - 84, -80, 80, 1,
+            self:CreateSlider(p, "Cast Bar Y", nil, 300, y - 84, -80, 80, 0.1,
                 function() return first().yOffset or -4 end,
                 function(v) each(function(cb) cb.yOffset = v end) end)
             self:CreateDropdown(p, "Texture", nil, 24, y - 162, 190, FP.StatusbarTextureOptions,
@@ -2175,19 +2176,19 @@ function Config:BuildCastBar()
             self:CreateSlider(p, "Spell Size", nil, 24, y - 10, 6, 24, 1,
                 function() return first().spellNameFontSize or first().fontSize or 9 end,
                 function(v) each(function(cb) cb.spellNameFontSize = v end) end)
-            self:CreateSlider(p, "Spell X", nil, 300, y - 10, -100, 100, 1,
+            self:CreateSlider(p, "Spell X", nil, 300, y - 10, -100, 100, 0.1,
                 function() return first().spellNameOffsetX or 3 end,
                 function(v) each(function(cb) cb.spellNameOffsetX = v end) end)
-            self:CreateSlider(p, "Spell Y", nil, 24, y - 84, -60, 60, 1,
+            self:CreateSlider(p, "Spell Y", nil, 24, y - 84, -60, 60, 0.1,
                 function() return first().spellNameOffsetY or 0 end,
                 function(v) each(function(cb) cb.spellNameOffsetY = v end) end)
             self:CreateSlider(p, "Time Size", nil, 300, y - 84, 6, 24, 1,
                 function() return first().timeFontSize or first().fontSize or 9 end,
                 function(v) each(function(cb) cb.timeFontSize = v end) end)
-            self:CreateSlider(p, "Time X", nil, 24, y - 158, -100, 100, 1,
+            self:CreateSlider(p, "Time X", nil, 24, y - 158, -100, 100, 0.1,
                 function() return first().timeOffsetX or -3 end,
                 function(v) each(function(cb) cb.timeOffsetX = v end) end)
-            self:CreateSlider(p, "Time Y", nil, 300, y - 158, -60, 60, 1,
+            self:CreateSlider(p, "Time Y", nil, 300, y - 158, -60, 60, 0.1,
                 function() return first().timeOffsetY or 0 end,
                 function(v) each(function(cb) cb.timeOffsetY = v end) end)
             y = y - 270
@@ -2199,10 +2200,10 @@ function Config:BuildCastBar()
             self:CreateSlider(p, "State Size", nil, 24, y - 10, 6, 24, 1,
                 function() return first().stateTextFontSize or first().spellNameFontSize or first().fontSize or 9 end,
                 function(v) each(function(cb) cb.stateTextFontSize = v end) end)
-            self:CreateSlider(p, "State X", nil, 300, y - 10, -100, 100, 1,
+            self:CreateSlider(p, "State X", nil, 300, y - 10, -100, 100, 0.1,
                 function() return first().stateTextOffsetX or 0 end,
                 function(v) each(function(cb) cb.stateTextOffsetX = v end) end)
-            self:CreateSlider(p, "State Y", nil, 24, y - 84, -60, 60, 1,
+            self:CreateSlider(p, "State Y", nil, 24, y - 84, -60, 60, 0.1,
                 function() return first().stateTextOffsetY or 0 end,
                 function(v) each(function(cb) cb.stateTextOffsetY = v end) end)
             y = y - 190
@@ -2220,10 +2221,10 @@ function Config:BuildCastBar()
             self:CreateSlider(p, "Icon Size", nil, 24, y - 10, 6, 48, 1,
                 function() return first().iconSize or 16 end,
                 function(v) each(function(cb) cb.iconSize = v end) end)
-            self:CreateSlider(p, "Icon X", nil, 300, y - 10, -80, 80, 1,
+            self:CreateSlider(p, "Icon X", nil, 300, y - 10, -80, 80, 0.1,
                 function() return first().iconOffsetX or -3 end,
                 function(v) each(function(cb) cb.iconOffsetX = v end) end)
-            self:CreateSlider(p, "Icon Y", nil, 24, y - 84, -60, 60, 1,
+            self:CreateSlider(p, "Icon Y", nil, 24, y - 84, -60, 60, 0.1,
                 function() return first().iconOffsetY or 0 end,
                 function(v) each(function(cb) cb.iconOffsetY = v end) end)
             y = y - 190
@@ -2503,6 +2504,9 @@ function Config:EnsureTotemsDB()
     db.nameplate.text.color = db.nameplate.text.color or {r = 1, g = 1, b = 1}
     db.nameplate.outline = db.nameplate.outline or {}
     db.nameplate.outline.color = db.nameplate.outline.color or {r = 0, g = 0, b = 0}
+    db.nameplate.highlight = db.nameplate.highlight or {}
+    if db.nameplate.highlight.enable == nil then db.nameplate.highlight.enable = false end
+    self:EnsureHighlightDB(db.nameplate).mode = "HEALTHBAR"
     db.outline = db.outline or {}
     db.outline.enemyColor = db.outline.enemyColor or {r = 0.90, g = 0.10, b = 0.10}
     db.outline.friendlyColor = db.outline.friendlyColor or {r = 0.10, g = 0.80, b = 0.20}
@@ -2538,10 +2542,10 @@ function Config:BuildTotemsIconsTab()
         self:CreateSlider(p, "Icon Alpha", nil, 300, y - 10, 0.05, 1.0, 0.05,
             function() return db.alpha or 0.85 end,
             function(v) db.alpha = v end)
-        self:CreateSlider(p, "Icon X", nil, 24, y - 92, -100, 100, 1,
+        self:CreateSlider(p, "Icon X", nil, 24, y - 92, -100, 100, 0.1,
             function() return db.xOffset or 0 end,
             function(v) db.xOffset = v end)
-        self:CreateSlider(p, "Icon Y", nil, 300, y - 92, -100, 100, 1,
+        self:CreateSlider(p, "Icon Y", nil, 300, y - 92, -100, 100, 0.1,
             function() return db.yOffset or 18 end,
             function(v) db.yOffset = v end)
         y = y - 200
@@ -2598,6 +2602,11 @@ function Config:BuildTotemsIconsTab()
     p:SetHeight(math.max(330, math.abs(y) + 120))
 end
 
+local TOTEM_STATUSBAR_TEXTURES = {{label = "Inherit Global Texture", value = "INHERIT"}}
+for i = 1, #FP.StatusbarTextureOptions do
+    TOTEM_STATUSBAR_TEXTURES[#TOTEM_STATUSBAR_TEXTURES + 1] = FP.StatusbarTextureOptions[i]
+end
+
 function Config:BuildTotemsNameplatesTab()
     local p = self.scrollChild
     local db = self:EnsureTotemsDB()
@@ -2609,16 +2618,19 @@ function Config:BuildTotemsNameplatesTab()
         self:CreateDropdown(p, "Nameplate Style", nil, 24, y - 10, 190, NAMEPLATE_STYLES,
             function() return FP:GetBarStyle(db.nameplate.style) end,
             function(v) db.nameplate.style = v end)
+        self:CreateDropdown(p, "Statusbar Texture", nil, 300, y - 10, 190, TOTEM_STATUSBAR_TEXTURES,
+            function() return db.nameplate.statusbar or "INHERIT" end,
+            function(v) db.nameplate.statusbar = v end)
         self:CreateSlider(p, "Width", nil, 24, y - 85, 20, 180, 1,
             function() return db.nameplate.width or 74 end,
             function(v) db.nameplate.width = v end)
         self:CreateSlider(p, "Height", nil, 300, y - 85, 4, 24, 1,
             function() return db.nameplate.height or 7 end,
             function(v) db.nameplate.height = v end)
-        self:CreateSlider(p, "Nameplate X", nil, 24, y - 167, -100, 100, 1,
+        self:CreateSlider(p, "Nameplate X", nil, 24, y - 167, -100, 100, 0.1,
             function() return db.nameplate.xOffset or 0 end,
             function(v) db.nameplate.xOffset = v end)
-        self:CreateSlider(p, "Nameplate Y", nil, 300, y - 167, -100, 100, 1,
+        self:CreateSlider(p, "Nameplate Y", nil, 300, y - 167, -100, 100, 0.1,
             function() return db.nameplate.yOffset or 0 end,
             function(v) db.nameplate.yOffset = v end)
         y = y - 275
@@ -2633,10 +2645,10 @@ function Config:BuildTotemsNameplatesTab()
         self:CreateSlider(p, "Name Size", nil, 205, y - 31, 6, 18, 1,
             function() return db.nameplate.text.fontSize or 9 end,
             function(v) db.nameplate.text.fontSize = v end)
-        self:CreateSlider(p, "Name X", nil, 24, y - 112, -100, 100, 1,
+        self:CreateSlider(p, "Name X", nil, 24, y - 112, -100, 100, 0.1,
             function() return db.nameplate.text.xOffset or 0 end,
             function(v) db.nameplate.text.xOffset = v end)
-        self:CreateSlider(p, "Name Y", nil, 300, y - 112, -60, 60, 1,
+        self:CreateSlider(p, "Name Y", nil, 300, y - 112, -60, 60, 0.1,
             function() return db.nameplate.text.yOffset or 9 end,
             function(v) db.nameplate.text.yOffset = v end)
         y = y - 220
@@ -2667,6 +2679,37 @@ function Config:BuildTotemsNameplatesTab()
                 db.nameplate.text.color.b = b
             end)
         y = y - 260
+    end
+
+    local highlightOpen = self:CreateTotemCollapsibleSection(p, "Highlight", "nameplates.highlight", y)
+    y = y - 70
+    if highlightOpen then
+        local hl = db.nameplate.highlight
+        self:CreateCheck(p, "Enable Highlight", nil, 22, y - 8,
+            function() return hl.enable ~= false end,
+            function(v) hl.enable = v end)
+        self:CreateDropdown(p, "Highlight Style", nil, 24, y - 74, 210, HIGHLIGHT_STYLES,
+            function() return hl.style or "CLASSIC" end,
+            function(v) hl.style = v end,
+            function() self:BuildTotems() end)
+        if hl.style == "BLIZZARD" then
+            self:CreateSlider(p, "Non-target Opacity", nil, 24, y - 174, 0.1, 1, 0.05,
+                function() return hl.nonTargetAlpha or 0.45 end,
+                function(v) hl.nonTargetAlpha = v end)
+            self:CreateDescription(p, "Your target stays fully visible. Other totem nameplates fade until you clear your target.", 24, y - 254, 490, 10)
+            y = y - 310
+        else
+            self:CreateSlider(p, "Glow Size", nil, 24, y - 174, 2, 14, 1,
+                function() return hl.padding or 7 end,
+                function(v) hl.padding = v end)
+            self:CreateSlider(p, "Glow Alpha", nil, 300, y - 174, 0.05, 1, 0.05,
+                function() return hl.alpha or 0.85 end,
+                function(v) hl.alpha = v end)
+            self:CreateColorPicker(p, "Target Highlight Color", nil, 24, y - 260,
+                function() return hl.color end,
+                function(r, g, b) hl.color.r, hl.color.g, hl.color.b = r, g, b end)
+            y = y - 415
+        end
     end
 
     p:SetHeight(math.max(330, math.abs(y) + 120))

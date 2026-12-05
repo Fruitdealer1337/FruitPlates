@@ -45,6 +45,7 @@ function NP:Update_HealthOnValueChanged()
 end
 
 function NP:Update_HealthColor(frame)
+    if frame and frame.isTotemPlate then return end
     if not frame.Health or not frame.Health:IsShown() then return end
 
     local r, g, b
@@ -158,6 +159,7 @@ local function ConfigureTextOutline(bar, enabled, thickness, r, g, b, font, size
 end
 
 function NP:Update_Health(frame)
+    if frame and frame.isTotemPlate then return end
     if not frame.oldHealthBar or not frame.Health then return end
 
     local health = frame.oldHealthBar:GetValue() or 0
@@ -191,6 +193,7 @@ function NP:Update_Health(frame)
 end
 
 function NP:Update_HealthBar(frame)
+    if frame and frame.isTotemPlate then return end
     local db = self:GetLayoutUnitDB(frame)
     if db and db.health and db.health.enable == true then
         if not frame.Health:IsShown() then frame.Health:Show() end
@@ -284,6 +287,7 @@ ApplyHealthOutline = function(healthBar, db)
 end
 
 function NP:Refresh_HealthOutline(frame)
+    if frame and frame.isTotemPlate then return end
     if not frame or not frame.Health then return end
 
     local unitDB = self:GetLayoutUnitDB(frame)
@@ -298,6 +302,7 @@ function NP:Refresh_HealthOutline(frame)
 end
 
 function NP:Configure_HealthBar(frame)
+    if frame and frame.isTotemPlate then return end
     local layoutType
     local unitDB
     unitDB, layoutType = self:GetLayoutUnitDB(frame)
@@ -310,10 +315,6 @@ function NP:Configure_HealthBar(frame)
     local textDB = db.text
     local style = FP:GetBarStyle(db.style)
     local textEnabled = textDB and textDB.enable == true
-    -- Totem nameplate mode shares this StatusBar; keep its own visual settings.
-    if (style ~= "CLASSIC" or textEnabled) and self:GetTotemInfoByName(frame.UnitName) then
-        style, textEnabled = "CLASSIC", false
-    end
     local tc = textDB and textDB.color
     local tr, tg, tb = tc and tc.r or 1, tc and tc.g or 1, tc and tc.b or 1
     local outline = textEnabled and textDB.outline

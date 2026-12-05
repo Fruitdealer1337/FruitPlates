@@ -43,7 +43,8 @@ local function ResetCast(castBar)
     castBar.endTime = nil
     castBar.delay = 0
     if castBar.StateText then
-        castBar.StateText:SetText("")
+        -- Totem-only plates may never configure their unused castbar.
+        if castBar.StateText._fruitplatesFontKey then castBar.StateText:SetText("") end
         castBar.StateText:Hide()
     end
 end
@@ -425,6 +426,7 @@ function NP:COMBAT_LOG_EVENT_UNFILTERED(event, ...)
 end
 
 function NP:Update_CastBar(frame, event, unit)
+    if frame and frame.isTotemPlate then return end
     local castBar = frame and frame.CastBar
     if not castBar or not frame.UnitType then return end
 
@@ -781,6 +783,7 @@ function NP:UpdateCastBarTest()
 end
 
 function NP:Configure_CastBar(frame)
+    if frame and frame.isTotemPlate then return end
     local db, layoutType = GetCastBarDBForFrame(self.db, frame)
     local castBar = frame.CastBar
     if not db or not castBar then return end

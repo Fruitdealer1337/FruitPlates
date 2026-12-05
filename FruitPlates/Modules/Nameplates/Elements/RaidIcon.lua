@@ -9,6 +9,7 @@ local function PlateIconFamily(unitType)
 end
 
 function NP:Configure_RaidIcon(frame)
+    if frame and frame.isTotemPlate then return end
     if not frame.RaidIcon then return end
 
     local db = self.db.icons or {}

@@ -144,11 +144,10 @@ local function EnsureFX(state)
     if fx then return fx end
 
     -- Passive child; do not move, resize or change strata/level on the native plate.
-    fx = CreateFrame("Frame", nil, state.frame:GetParent() or state.frame)
+    fx = CreateFrame("Frame", nil, icon:GetParent())
     fx:EnableMouse(false)
     fx:SetAllPoints(icon)
-    fx:SetFrameStrata(fx:GetParent():GetFrameStrata())
-    fx:SetFrameLevel(fx:GetParent():GetFrameLevel() + 1)
+    NP:ConfigureTotemOverlay(fx, fx:GetParent(), 2)
     fx.swipe = fx:CreateTexture(nil, "ARTWORK")
     fx.swipe:SetTexture(SWIPE)
     fx.swipe:SetVertexColor(0, 0, 0, 1)

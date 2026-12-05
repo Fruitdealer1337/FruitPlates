@@ -151,6 +151,11 @@ end
 function NP:GetHighlightDBForFrame(frame)
     local root = self.db or {}
 
+    if frame and frame.isTotemPlate then
+        local plate = root.totems and root.totems.nameplate
+        return plate and plate.highlight or {enable = false}
+    end
+
     if frame and frame.UnitType and root.units and root.units[frame.UnitType] and root.units[frame.UnitType].highlight then
         return root.units[frame.UnitType].highlight
     end
@@ -169,7 +174,7 @@ end
 
 function NP:UpdateTargetOpacity(frame, targetDB, targetExists, nativeAlpha)
     targetDB = targetDB or self:GetHighlightDBForFrame(frame) or {}
-    if targetDB.style ~= "BLIZZARD" or targetDB.enable == false or frame.isTotemPlate or frame.showTotemIcon then
+    if targetDB.style ~= "BLIZZARD" or targetDB.enable == false or (frame.isTotemPlate and not frame.showTotemNameplate) or frame.showTotemIcon then
         self:ResetTargetOpacity(frame)
         return
     end
@@ -209,6 +214,12 @@ function NP:Update_Highlight(frame, targetExists, nativeAlpha)
     if not hl or not frame.Health then return end
 
     local targetDB = self:GetHighlightDBForFrame(frame) or {}
+    local mini = frame.isTotemPlate and frame.showTotemNameplate
+    if (frame.isTotemPlate and not mini) or frame.showTotemIcon then
+        self:ResetTargetOpacity(frame)
+        HideHighlightFrame(hl)
+        return
+    end
     if targetDB.style == "BLIZZARD" then
         self:UpdateTargetOpacity(frame, targetDB, targetExists, nativeAlpha)
         HideHighlightFrame(hl)
@@ -216,18 +227,13 @@ function NP:Update_Highlight(frame, targetExists, nativeAlpha)
     end
     self:ResetTargetOpacity(frame)
 
-    if frame.isTotemPlate or frame.showTotemIcon then
-        HideHighlightFrame(hl)
-        return
-    end
-
     if targetDB.enable == false or not frame.isTarget then
         HideHighlightFrame(hl)
         return
     end
 
     -- Same-name mobs can briefly share isTarget. Only the physically selected NPC gets the glow.
-    if IsNPCUnitType(frame.UnitType) then
+    if IsNPCUnitType(frame.UnitType) and (not mini or frame.plateID) then
         local confirmedNPC = frame.unit == "target" and UnitExists("target")
         if confirmedNPC and self.IsNativeTargetNPCPlate then
             confirmedNPC = self:IsNativeTargetNPCPlate(frame)
@@ -239,7 +245,7 @@ function NP:Update_Highlight(frame, targetExists, nativeAlpha)
     end
 
     local healthShown = frame.Health and frame.Health:IsShown()
-    local mode = targetDB.mode or "HEALTHBAR_ICON"
+    local mode = mini and "HEALTHBAR" or targetDB.mode or "HEALTHBAR_ICON"
     local size = tonumber(targetDB.padding) or 8
     if size < 2 then size = 2 end
     if size > 14 then size = 14 end

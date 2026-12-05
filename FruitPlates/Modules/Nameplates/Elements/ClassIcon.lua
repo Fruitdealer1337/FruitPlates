@@ -205,6 +205,7 @@ local function ApplyClassIconOutline(icon, classDB, family)
 end
 
 function NP:Configure_ClassIcon(frame)
+    if frame and frame.isTotemPlate then return end
     if not frame or not frame.ClassIcon then return end
 
     local db = self.db.icons or {}
@@ -277,6 +278,7 @@ function NP:Configure_ClassIcon(frame)
 end
 
 function NP:Update_ClassIcon(frame)
+    if frame and frame.isTotemPlate then return end
     if not frame or not frame.ClassIcon then return end
 
     self:Configure_ClassIcon(frame)

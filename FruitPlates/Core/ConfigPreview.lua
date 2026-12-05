@@ -40,6 +40,7 @@ local function NewRenderer()
         BumpPerf = function() end,
         UnitLevel = function() return 80, 1, 1, 0 end,
         GetHighlightDBForFrame = function(self, f)
+            if f.isTotemPlate then return live.GetHighlightDBForFrame(self, f) end
             return self.db.units[f.previewType or f.UnitType].highlight
         end,
     }, {__index = live})
@@ -342,14 +343,17 @@ local function CreateTotem(panel, renderer)
     f:SetAllPoints(raw); f:EnableMouse(false)
     f.Health = renderer:Construct_HealthBar(f)
     f.Name = renderer:Construct_Name(f)
+    f.Highlight = CreateFrame("Frame", nil, f)
+    f.Highlight.HealthGlow = CreateFrame("Frame", nil, f)
+    f.Highlight.IconGlow = CreateFrame("Frame", nil, f)
+    f.Highlight.HealthGlow:Hide(); f.Highlight.IconGlow:Hide()
     f.TotemIcon = renderer:Construct_TotemIcon(f)
     f.TotemIcon.TargetGlow:Hide()
     f.isTarget = false
-    local fx = CreateFrame("Frame", nil, raw)
+    local fx = CreateFrame("Frame", nil, f.TotemIcon.IconLayer)
     fx:EnableMouse(false)
     fx:SetAllPoints(f.TotemIcon)
-    fx:SetFrameStrata(raw:GetFrameStrata())
-    fx:SetFrameLevel(raw:GetFrameLevel()+1)
+    renderer:ConfigureTotemOverlay(fx, f.TotemIcon.IconLayer, 2)
     fx.swipe = fx:CreateTexture(nil, "ARTWORK")
     fx.swipe:SetTexture(MEDIA .. [[Auras\swipe]])
     fx.swipe:SetVertexColor(0,0,0,1)
@@ -430,14 +434,16 @@ local function RenderTotem(panel, renderer)
     f.UnitName = info.name or info.fallback
     renderer.sampleTotem = info
     -- Use the live mini-nameplate and icon styling on GUI-owned frames only.
-    f.Health:SetStatusBarTexture(FP:FetchMedia("statusbar", renderer.db.statusbar), "BORDER")
     f.Health.Text:Hide()
     f._fruitplatesTotemKey = nil
     local originalDB = renderer.db
     if db.displayMode == "NAMEPLATES" then
         renderer.db = setmetatable({totems=FP:CopyTable(db,{})}, {__index=originalDB})
     end
+    local sampleState = panel.totemTargetState or 1
+    f.isTarget = db.displayMode == "NAMEPLATES" and sampleState == 1
     renderer:Update_TotemIcon(f)
+    renderer:Update_Highlight(f, sampleState ~= 3)
     renderer.db, renderer.sampleTotem = originalDB, nil
     local visible = f.TotemIcon:IsShown()
     local period = TICK_PERIOD[info.key]
@@ -531,7 +537,11 @@ function Config:CreatePreviewPanel()
     end)
     p.extra:SetPoint("RIGHT",p.switch,"LEFT",-5,0)
     p.targetSample=Button(p,116,function()
-        p.targetSampleState=(p.targetSampleState or 1)%3+1
+        if Config.selectedKey=="totems" then
+            p.totemTargetState=(p.totemTargetState or 1)%3+1
+        else
+            p.targetSampleState=(p.targetSampleState or 1)%3+1
+        end
         Config:UpdatePreview()
     end)
     p.targetSample:SetPoint("RIGHT",p.switch,"LEFT",-5,0)
@@ -555,7 +565,7 @@ function Config:HidePreview(reset)
         for i=#p.records,1,-1 do p.recordPool[#p.recordPool+1]=p.records[i]; p.records[i]=nil end
         if reset then
             p.npcIndex,p.castFriendly,p.castState,p.overflowSample,p.targetSampleState=nil,nil,nil,nil,nil
-            p.totemIndex,p.totemFriendly=nil,nil
+            p.totemIndex,p.totemFriendly,p.totemTargetState=nil,nil,nil
         end
     end
     if self.scrollFrame then
@@ -615,6 +625,13 @@ function Config:UpdatePreview()
         p.style:SetText(mode=="NAMEPLATES" and ("Nameplates - " .. STYLE[FP:GetBarStyle(renderer.db.totems.nameplate.style)]) or mode=="HIDDEN" and "Hidden" or "Icons")
         p.switch:SetText(p.totemFriendly and "Friendly Totem" or "Enemy Totem"); p.switch:Show()
         p.extra:SetText("Next Totem"); p.extra:Show()
+        if mode=="NAMEPLATES" and renderer.db.totems.enable~=false then
+            local state=p.totemTargetState or 1
+            p.targetSample:ClearAllPoints()
+            p.targetSample:SetPoint("RIGHT",p.extra,"LEFT",-5,0)
+            p.targetSample:SetText(state==1 and "Current Target" or state==2 and "Other Plate" or "No Target")
+            p.targetSample:Show()
+        end
         local label=info.name or info.fallback
         if renderer.db.enable==false then label="FruitPlates is disabled"
         elseif not shown then label=label.."  |  Hidden by current settings"

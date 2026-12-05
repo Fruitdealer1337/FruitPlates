@@ -363,12 +363,16 @@ function M:ShowRows()
     for i=count+1,#self.rows do self.rows[i].entry=nil; self.rows[i]:Hide() end
     self.status:SetText(#list.." entries"..(isBlacklistGroup(self.group) and "  |  X unblocks an entry" or self.group=="friendly" and "  |  Block hides  |  X removes from whitelist" or "  |  MAX is highest  |  X blocks a spell"))
 end
-local layoutFields={{"size","Icon size",8,80,1},{"maxIcons","Maximum icons",1,10,1},{"spacing","Icon spacing",0,20,1},{"xOffset","Horizontal offset",-200,200,1},{"yOffset","Vertical offset",-150,200,1},{"durationSize","Duration font size",6,30,1},{"stackSize","Stack font size",1,30,1},{"textX","Timer X",-40,40,1},{"textY","Timer Y",-40,40,1}}
+local layoutFields={{"size","Icon size",8,80,1},{"maxIcons","Maximum icons",1,10,1},{"spacing","Icon spacing",0,20,1},{"xOffset","Horizontal offset",-200,200,0.1},{"yOffset","Vertical offset",-150,200,0.1},{"durationSize","Duration font size",6,30,1},{"stackSize","Stack font size",1,30,1},{"textX","Timer X",-40,40,0.1},{"textY","Timer Y",-40,40,0.1}}
+local function layoutValue(v, value)
+    if v[5] == 0.1 then return string.format("%.1f", value) end
+    return tostring(value)
+end
 function M:RefreshLayout()
     local slot=layoutDB()
     self.layoutSliders[2].sync=true; self.layoutSliders[2]:SetMinMaxValues(1,self.group=="friendly" and 12 or 10); self.layoutSliders[2].sync=nil
     self.layoutEnable:SetChecked(slot.enable~=false)
-    for i,v in ipairs(layoutFields) do local s=self.layoutSliders[i]; s.sync=true; s:SetValue(slot[v[1]] or (v[1]=="maxIcons" and 1 or v[1]=="spacing" and 2 or v[1]=="durationSize" and 10 or v[1]=="stackSize" and 10 or 0)); s.sync=nil; s.label:SetText(v[2]..": "..s:GetValue()) end
+    for i,v in ipairs(layoutFields) do local s=self.layoutSliders[i]; s.sync=true; s:SetValue(slot[v[1]] or (v[1]=="maxIcons" and 1 or v[1]=="spacing" and 2 or v[1]=="durationSize" and 10 or v[1]=="stackSize" and 10 or 0)); s.sync=nil; s.label:SetText(v[2]..": "..layoutValue(v,s:GetValue())) end
     self.textAnchor:SetText(slot.textAnchor or "CENTER")
     self.growth:SetText(slot.growth or (self.group=="left" and "LEFT" or self.group=="right" and "RIGHT" or "CENTER"))
     if self.autoEffect then if self.group=="bottom" then self.autoEffect:Show() else self.autoEffect:Hide() end end
@@ -445,7 +449,14 @@ function M:Create()
     for i,v in ipairs(layoutFields) do
         local field=v[1]; local x=(i-1)%2*292; local y=-40-math.floor((i-1)/2)*55
         local s=CreateFrame("Slider","FruitPlatesAuraLayoutSlider"..i,l,"OptionsSliderTemplate"); point(s,l,x+12,y-18); s:SetWidth(245); s:SetHeight(16); s:SetMinMaxValues(v[3],v[4]); s:SetValueStep(v[5]); s.label=text(l,v[2],11); point(s.label,l,x+12,y)
-        s:SetScript("OnValueChanged",function(self,value) if self.sync or not M.group then return end; value=math.floor(value+.5); layoutDB()[field]=value; self.label:SetText(v[2]..": "..value); M:RefreshAuras() end)
+        s:SetScript("OnValueChanged", function(self, value)
+            if self.sync or not M.group then return end
+            value = math.floor(value / v[5] + .5) * v[5]
+            if v[5] == 0.1 then value = tonumber(string.format("%.1f", value)) end
+            layoutDB()[field] = value
+            self.label:SetText(v[2] .. ": " .. layoutValue(v, value))
+            M:RefreshAuras()
+        end)
         self.layoutSliders[i]=s
     end
     self.growth=button(l,"",130,24,function(b) local opts={}; for _,v in ipairs({"LEFT","RIGHT","CENTER","UP","DOWN"}) do opts[#opts+1]={label=v,value=v} end; M:Menu(b,opts,function(v) layoutDB().growth=v; M.growth:SetText(v); M:RefreshAuras() end) end); point(self.growth,l,304,-282)

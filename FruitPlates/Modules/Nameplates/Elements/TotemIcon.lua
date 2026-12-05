@@ -53,7 +53,8 @@ function NP:RebuildTotemNameMap()
         if name and name ~= "" then
             map[name] = info
         end
-        -- Also accept the fallback without rank in case the server/client reports a shorter plate name.
+        local base = TotemName(info.spellID, nil, info.fallback)
+        if base and base ~= "" then map[base] = info end
         if info.fallback and info.fallback ~= name then
             map[info.fallback] = info
         end
@@ -68,6 +69,18 @@ function NP:GetTotemInfoByName(name)
     return self.TotemNameToInfo[name]
 end
 
+local VALID_STRATA = {BACKGROUND=true, LOW=true, MEDIUM=true, HIGH=true,
+    DIALOG=true, FULLSCREEN=true, FULLSCREEN_DIALOG=true, TOOLTIP=true}
+
+function NP:ConfigureTotemOverlay(layer, plate, offset)
+    local strata = plate:GetFrameStrata()
+    -- Native plates can report UNKNOWN, which SetFrameStrata rejects.
+    if not VALID_STRATA[strata] then strata = "MEDIUM" end
+    if layer:GetFrameStrata() ~= strata then layer:SetFrameStrata(strata) end
+    local level = (plate:GetFrameLevel() or 0) + offset
+    if layer:GetFrameLevel() ~= level then layer:SetFrameLevel(level) end
+end
+
 local function HideElement(element)
     if element and element.Hide then element:Hide() end
 end
@@ -76,6 +89,7 @@ local function SetTotemTextureGroupShown(texture, shown)
     if not texture then return end
 
     if shown then
+        if texture.IconLayer then texture.IconLayer:Show() end
         if texture.Show then texture:Show() end
         if texture.backdrop and texture.backdrop.Show then texture.backdrop:Show() end
         if texture.bordertop and texture.bordertop.Show then texture.bordertop:Show() end
@@ -96,6 +110,7 @@ local function SetTotemTextureGroupShown(texture, shown)
         if texture.borderbottom and texture.borderbottom.Hide then texture.borderbottom:Hide() end
         if texture.borderleft and texture.borderleft.Hide then texture.borderleft:Hide() end
         if texture.borderright and texture.borderright.Hide then texture.borderright:Hide() end
+        if texture.IconLayer then texture.IconLayer:Hide() end
     end
 end
 
@@ -119,7 +134,26 @@ function NP:HideTotemPlateElements(frame)
     if frame.RaidIcon and frame.RaidIcon.SetAlpha then frame.RaidIcon:SetAlpha(0) end
 end
 
-
+local function InvalidateSharedLayout(frame)
+    local health, name = frame.Health, frame.Name
+    if health then
+        health._fruitplatesConfigKey = nil
+        health._fruitplatesTotemTexture = nil
+        health._fruitplatesHealthValue, health._fruitplatesMaxHealth = nil, nil
+        health.r, health.g, health.b = nil, nil, nil
+        health._fruitplatesOutlineT = nil
+        if health.Text then
+            health.Text._fruitplatesValue, health.Text._fruitplatesMaximum = nil, nil
+            health.Text._fruitplatesText = nil
+        end
+    end
+    if name then
+        name._fruitplatesLayoutPoint = nil
+        name._fruitplatesWidthCap = nil
+        name._fruitplatesText = nil
+        name._fruitplatesR, name._fruitplatesG, name._fruitplatesB = nil, nil, nil
+    end
+end
 
 local function GetTotemDisplayMode(db)
     if not db then return "ICONS" end
@@ -141,18 +175,35 @@ function NP:ApplyTotemNameplate(frame, info, db)
         SetTotemTextureGroupShown(frame.TotemIcon, false)
     end
 
+    if not frame.showTotemNameplate and self.ResetTargetOpacity then self:ResetTargetOpacity(frame) end
     frame.showTotemIcon = nil
     frame.showTotemNameplate = true
 
     HideElement(frame.CastBar)
-    HideElement(frame.Highlight)
-    if frame.Highlight and frame.Highlight.HealthGlow then frame.Highlight.HealthGlow:Hide() end
-    if frame.Highlight and frame.Highlight.IconGlow then frame.Highlight.IconGlow:Hide() end
     if frame.ClassIcon then frame.ClassIcon:Hide() end
     if frame.RaidIcon and frame.RaidIcon.SetAlpha then frame.RaidIcon:SetAlpha(0) end
     HideElement(frame.Level)
+    HideElement(frame.Auras)
+    if frame.Highlight and frame.Highlight.TargetGlow then frame.Highlight.TargetGlow:Hide() end
 
     local health = frame.Health
+    local textureKey = plateDB.statusbar
+    if not textureKey or textureKey == "INHERIT" or textureKey == "" then
+        textureKey = self.db.statusbar
+    end
+    local texture = FP:FetchMedia("statusbar", textureKey)
+    if health._fruitplatesTotemTexture ~= texture then
+        health:SetStatusBarTexture(texture, "BORDER")
+        health._fruitplatesTotemTexture = texture
+    end
+    -- Hide health text inherited from the NPC layout.
+    HideElement(health.Text)
+    local layers = health._fruitplatesTextOutlineLayers
+    if layers then
+        for i = 1, #layers do layers[i]:Hide() end
+    end
+    health._fruitplatesHealthTextFormat = nil
+    health._fruitplatesTextOutlineActive = nil
     health:ClearAllPoints()
     health:SetPoint("CENTER", frame, "CENTER", plateDB.xOffset or 0, plateDB.yOffset or 0)
     local width, height = plateDB.width or 74, plateDB.height or 7
@@ -188,7 +239,7 @@ function NP:ApplyTotemNameplate(frame, info, db)
 
     local textDB = plateDB.text or {}
     if textDB.enable ~= false and frame.Name then
-        local text = info.name or info.fallback or frame.UnitName or ""
+        local text = frame.UnitName or info.name or info.fallback or ""
         -- A newly created FontString needs a font before its first SetText.
         FP:FontTemplate(frame.Name, FP:FetchMedia("font", textDB.font or "Default"), textDB.fontSize or 9, textDB.fontOutline or "OUTLINE")
         if frame.Name._fruitplatesText ~= text then
@@ -197,6 +248,7 @@ function NP:ApplyTotemNameplate(frame, info, db)
         end
         frame.Name:ClearAllPoints()
         frame.Name:SetPoint("BOTTOM", health, "TOP", textDB.xOffset or 0, textDB.yOffset or 9)
+        frame.Name:SetWidth(1000)
         frame.Name:SetJustifyH("CENTER")
         local tc = textDB.color or {r = 1, g = 1, b = 1}
         frame.Name:SetTextColor(tc.r or 1, tc.g or 1, tc.b or 1)
@@ -205,6 +257,9 @@ function NP:ApplyTotemNameplate(frame, info, db)
     else
         HideElement(frame.Name)
     end
+
+    -- The light pass handles native-alpha changes.
+    if frame.plateID and self.Update_Highlight then self:Update_Highlight(frame) end
 end
 
 
@@ -254,8 +309,7 @@ function NP:ApplyTotemOutline(frame, iconFrame, db)
         iconFrame.OutlineLeft = layer:CreateTexture(nil, "OVERLAY")
         iconFrame.OutlineRight = layer:CreateTexture(nil, "OVERLAY")
     end
-    layer:SetFrameStrata(plate:GetFrameStrata())
-    layer:SetFrameLevel(plate:GetFrameLevel() + 2)
+    self:ConfigureTotemOverlay(layer, plate, 3)
     layer:Show()
 
     local growth = outline.growth or "IN"
@@ -295,19 +349,19 @@ function NP:ApplyTotemOutline(frame, iconFrame, db)
     iconFrame.OutlineRight:Show()
 end
 
-function NP:Update_TotemIcon(frame)
+function NP:Update_TotemIcon(frame, info)
     if not frame then return false end
 
     local db = self.db and self.db.totems
     local iconFrame = frame.TotemIcon
 
     local now = GetTime and GetTime() or 0
-    if frame.UnitName and frame._fruitplatesNonTotemName == frame.UnitName
-        and now < frame._fruitplatesNextTotemCheck then
+    if not info and not frame.isTotemPlate and frame.UnitName and frame._fruitplatesNonTotemName == frame.UnitName
+        and frame._fruitplatesNextTotemCheck and now < frame._fruitplatesNextTotemCheck then
         return false
     end
 
-    local info = self:GetTotemInfoByName(frame.UnitName)
+    info = info or self:GetTotemInfoByName(frame.UnitName)
     if not info then
         frame._fruitplatesNonTotemName = frame.UnitName
         frame._fruitplatesNextTotemCheck = now + NONTOTEM_RECHECK_INTERVAL
@@ -321,10 +375,7 @@ function NP:Update_TotemIcon(frame)
         local health = frame.Health
         if health and health._fruitplatesTotemLayout then
             health._fruitplatesTotemLayout = nil
-            -- Normally the show path already rebuilt the unit layout.
-            if not health._fruitplatesConfigKey then
-                self:Configure_HealthBar(frame)
-            end
+            InvalidateSharedLayout(frame)
         end
         return false
     end
@@ -332,8 +383,17 @@ function NP:Update_TotemIcon(frame)
     frame._fruitplatesNonTotemName = nil
     frame._fruitplatesNextTotemCheck = nil
 
+    if not frame.isTotemPlate then
+        InvalidateSharedLayout(frame)
+        if frame.Health then frame.Health._fruitplatesTotemLayout = true end
+        if self.Clear_CastBar and frame.CastBar then self:Clear_CastBar(frame) end
+        if self.Clear_Auras and frame.Auras then self:Clear_Auras(frame) end
+        if self.ClearClassIcon and frame.ClassIcon then self:ClearClassIcon(frame) end
+        if self.HideAbsorption then self:HideAbsorption(frame) end
+    end
     frame.isTotemPlate = true
     if not db or db.enable == false then
+        if self.ResetTargetOpacity then self:ResetTargetOpacity(frame) end
         self:HideTotemPlateElements(frame)
         if iconFrame then SetTotemTextureGroupShown(iconFrame, false) end
         frame._fruitplatesTotemKey = "disabled:hidden:" .. (info.key or "")
@@ -341,16 +401,16 @@ function NP:Update_TotemIcon(frame)
         return true
     end
     local mode = GetTotemDisplayMode(db)
-
-    -- The stock plate remains the click target under the passive totem texture.
-    local rawPlate = frame:GetParent()
-    if rawPlate and rawPlate.SetAlpha and (not rawPlate.GetAlpha or rawPlate:GetAlpha() ~= 1) then rawPlate:SetAlpha(1) end
-
     if mode == "NAMEPLATES" then
         self:ApplyTotemNameplate(frame, info, db)
         frame._fruitplatesTotemKey = "nameplate:" .. (info.key or "")
         return true
     end
+    if self.ResetTargetOpacity then self:ResetTargetOpacity(frame) end
+
+    -- The stock plate remains the click target under the passive totem texture.
+    local rawPlate = frame:GetParent()
+    if rawPlate and rawPlate.SetAlpha and (not rawPlate.GetAlpha or rawPlate:GetAlpha() ~= 1) then rawPlate:SetAlpha(1) end
 
     if mode == "HIDDEN" then
         self:HideTotemPlateElements(frame)
@@ -375,7 +435,10 @@ function NP:Update_TotemIcon(frame)
         return true
     end
 
-    if not iconFrame then return true end
+    if not iconFrame then
+        iconFrame = self:Construct_TotemIcon(frame)
+        frame.TotemIcon = iconFrame
+    end
     frame.showTotemIcon = true
     frame.showTotemNameplate = nil
 
@@ -405,28 +468,28 @@ function NP:Update_TotemIcon(frame)
         .. tostring(enemyColor.b or "")
 
     if frame._fruitplatesTotemKey ~= key then
+        self:ConfigureTotemOverlay(iconFrame.IconLayer, frame:GetParent() or frame, 1)
         iconFrame:ClearAllPoints()
         iconFrame:SetWidth(size)
         iconFrame:SetHeight(size)
         iconFrame:SetAlpha(alpha)
         if iconFrame.SetDrawLayer then iconFrame:SetDrawLayer("OVERLAY", 4) end
 
-        -- Passive texture on the real Blizzard plate. Clicks still go to the plate.
         iconFrame:SetPoint("CENTER", frame:GetParent() or frame, "CENTER", x, y)
         iconFrame:SetTexture(info.icon or [[Interface\Icons\INV_Misc_QuestionMark]])
 
         self:ApplyTotemOutline(frame, iconFrame, db)
 
         if iconFrame.TargetGlow then
-            if iconFrame.TargetGlow.SetFrameStrata then iconFrame.TargetGlow:SetFrameStrata("MEDIUM") end
+            self:ConfigureTotemOverlay(iconFrame.TargetGlow, iconFrame:GetParent(), 1)
             iconFrame.TargetGlow:ClearAllPoints()
             iconFrame.TargetGlow:SetPoint("TOPLEFT", iconFrame, "TOPLEFT", -5, 5)
             iconFrame.TargetGlow:SetPoint("BOTTOMRIGHT", iconFrame, "BOTTOMRIGHT", 5, -5)
-            if iconFrame.TargetGlow.SetFrameLevel then
-                iconFrame.TargetGlow:SetFrameLevel(175)
-            end
             iconFrame.TargetGlow:SetBackdropBorderColor(1, 1, 1, 0.9)
             iconFrame.TargetGlow:SetAlpha(0.9)
+        end
+        if iconFrame._fruitplatesTickFX then
+            self:ConfigureTotemOverlay(iconFrame._fruitplatesTickFX, iconFrame:GetParent(), 2)
         end
         frame._fruitplatesTotemKey = key
     end
@@ -446,19 +509,22 @@ function NP:Update_TotemIcon(frame)
     return true
 end
 
-
 function NP:Construct_TotemIcon(parent)
-    -- TotemViewer-style passive texture on the original Blizzard plate.
-    -- Textures do not receive mouse input, so clicks go to the real nameplate.
+    -- Passive layers share a valid strata without changing the native plate.
     local plate = parent:GetParent() or parent
-    local texture = plate:CreateTexture(nil, "ARTWORK")
+    local layer = CreateFrame("Frame", nil, plate)
+    layer:EnableMouse(false)
+    layer:SetAllPoints(plate)
+    self:ConfigureTotemOverlay(layer, plate, 1)
+    local texture = layer:CreateTexture(nil, "ARTWORK")
+    texture.IconLayer = layer
     texture:SetWidth(36)
     texture:SetHeight(36)
     texture:SetAlpha(0.85)
     if texture.SetDrawLayer then texture:SetDrawLayer("OVERLAY", 4) end
 
-    texture.TargetGlow = CreateFrame("Frame", nil, plate)
-    if texture.TargetGlow.SetFrameStrata then texture.TargetGlow:SetFrameStrata("MEDIUM") end
+    texture.TargetGlow = CreateFrame("Frame", nil, layer)
+    self:ConfigureTotemOverlay(texture.TargetGlow, layer, 1)
     texture.TargetGlow:EnableMouse(false)
     texture.TargetGlow:SetBackdrop({
         edgeFile = FP.media and FP.media.glowTex or [[Interface\AddOns\FruitPlates\Media\Textures\glowTex.tga]],
@@ -467,9 +533,7 @@ function NP:Construct_TotemIcon(parent)
     })
     texture.TargetGlow:Hide()
 
-    -- Border textures are also passive; they are drawn by the raw plate frame.
-    FP:CreateBorder(plate, texture)
-
-    texture:Hide()
+    FP:CreateBorder(layer, texture)
+    SetTotemTextureGroupShown(texture, false)
     return texture
 end
