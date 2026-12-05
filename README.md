@@ -1,28 +1,44 @@
 # FruitPlates
 
-**FruitPlates** is a standalone nameplate addon for **World of Warcraft 3.3.5a / WotLK**, built mainly around arena and PvP enviroment.
+**Standalone nameplate addon for World of Warcraft 3.3.5a / WotLK.**
 
-In arenas, FruitPlates can show **enemy cast bars, buffs, debuffs, and priority auras without requiring you to target that enemy**. The addon uses trusted arena unit paths where available, so important information can stay visible while you play normally.
+Built primarily for arena and PvP, with a focus on clean visuals, reliable information, customization and lightweight performance.
 
-This project is heavily arena oriented, but also works smoothly in the open world, battlegrounds, duels, cities, and general gameplay.
+No awesomeWotLK or external dependencies required.
 
-It focuses on clean visuals, useful information, and performance friendly nameplate handling without relying on awesomewotlk and its APIs.
+[Download FruitPlates](https://github.com/Fruitdealer1337/FruitPlates/releases/latest)
 
-### **!!! IF YOU CUSTOMIZED YOUR AuraPriorityData.lua MAKE SURE TO BACK IT UP AND COPY IT BACK WITH EACH UPDATE !!!**
+<img src="gif-media/arenashowcase1.gif" alt="FruitPlates nameplates in live arena" width="250">   <img src="gif-media/arenashowcase2.gif" alt="FruitPlates nameplates in live arena2" width="250">
 
 ---
 
-## Preview
+## Nameplates
 
-### Nameplates in live arena
+Customize enemy players, friendly players, NPCs and pets independently.
 
-<img src="gif-media/arenashowcase.gif" alt="FruitPlates nameplates in live arena" width="450">
+Choose between Classic, Rounded and Rounded with Shadow styles, alongside various healthbar textures, class icons, health text formats and target highlights.
 
-### Buffs & debuffs
+<img src="png-media/classic.png" alt="FruitPlates Classic" width="200">   <img src="png-media/rounded.png" alt="FruitPlates Rounded" width="200">
+
+## Buffs & Debuffs
+
+FruitPlates comes with over 300 preconfigured spell IDs and a fully customizable in-game Aura Manager.
+
+- Four independent enemy aura groups
+- Dedicated friendly Aura Manager
+- Spell search by name or ID, including multiple ranks
+- Custom priorities, outlines and glows
+- Independent blacklists and layout settings
+
+No more editing Lua files. Simply click an aura group in the configuration preview to customize it.
 
 <img src="gif-media/Auras.gif" alt="FruitPlates buffs and debuffs" width="280">
 
-### Cast bars
+<img src="png-media/aura_managed.png" alt="aura_managed" width="300">
+
+## Castbars
+
+Track enemy arena castbars without targeting the enemy, including interrupted casts, canceled casts and uninterruptible spells.
 
 <table>
   <tr>
@@ -37,106 +53,61 @@ It focuses on clean visuals, useful information, and performance friendly namepl
   </tr>
 </table>
 
-### Configuration
+## Totems
+
+Display selected totems as customizable icons or traditional nameplates.
+
+In arenas, supported totems can also display predicted tick timers through animated swipes, decimal countdowns and pulse effects.
+
+Know when the next Tremor, Cleansing or Earthbind tick is expected.
+
+<img src="gif-media/totem_animation.gif" alt="FruitPlates Totems" width="100">
+
+## Absorption
+
+FruitPlates brings a modern-style absorption overlay to the 3.3.5a client.
+
+Since WotLK does not expose exact remaining absorption values, FruitPlates estimates them using spell coefficients, talent and glyph modifiers, and spell power data collected from Warmane's Season 8 arena ladder.
+
+The initial research covered 166 characters, with 120 profiles passing our PvP stat filter.
+
+Shield applications, absorbed damage and overlapping effects are then tracked through the combat log to estimate remaining absorption in real time.
+
+The values are estimates, not exact server-side amounts. No live Armory requests or external dependencies are required.
+
+<img src="gif-media/absorption.gif" alt="FruitPlates absorption" width="200">
+
+## Configuration
+
+Every major visual feature can be customized directly in-game.
+
+The resizable configuration window includes live nameplate previews, interactive aura groups and animated totem previews, allowing you to see your changes without entering combat.
+
+Open the configuration with `/fp`.
 
 <img src="gif-media/gui.gif" alt="FruitPlates configuration GUI" width="600">
-
----
-
-## Main Features
-
-- Custom enemy, friendly, NPC, and pet nameplates
-- Arena focused enemy nameplates
-- **Arena cast bars without targeting the enemy**
-- **Arena aura tracking without targeting the enemy**
-- Enemy and friendly buffs/debuffs
-- Aura priority system
-- Friendly aura tracking
-- Cast bar test mode
-- Aura test modes
-- Class icons and raid icons
-- Target highlight
-- Totem handling with clickable totem icons
-- Pet handling for arena pets, party/raid pets
-- Multiple healthbar textures - only basic ones, will add REAL TEXTURES later
-- Fully configurable GUI
-- Lightweight runtime behavior
-
----
-
-
-## Arena and World Support
-
-FruitPlates was built primarily for **3.3.5a arena gameplay**, where it can use known arena unit tokens such as `arena1-5` and `arenapet1-5` to show enemy cast bars, buffs, debuffs, priority auras, and arena pet information without requiring you to target that enemy.
-
-The addon also works in the open world, battlegrounds, duels, cities, and general gameplay. Enemy players, friendly players, NPCs, pets, totems, and duel targets are supported, but some information is limited by the old 3.3.5a client.
-
-When a unit cannot be reliably identified through arena, party/raid, target, mouseover, or pet tokens, FruitPlates avoids guessing. It is designed to prefer missing information over showing the wrong class, icon, castbar, or aura state on another plate.
-
 
 ---
 
 ## Installation
 
 1. Download the latest release.
-2. Extract the folder.
-3. Place `FruitPlates` into:
+2. Extract FruitPlates into `Interface/AddOns/`.
+3. Restart the game or reload your UI.
+4. Type `/fp` to open the configuration.
 
-```text
-World of Warcraft/Interface/AddOns/
-```
+**Updating?** Replace the old addon folder and keep your SavedVariables.
 
-4. Restart the game or reload your UI.
-5. Open the GUI with:
+## Compatibility
 
-```text
-/fp
-```
+Designed for WoW 3.3.5a, primarily Warmane.
 
-You can also open FruitPlates from:
+FruitPlates also supports battlegrounds, duels and open-world gameplay, although some tracking features are arena-exclusive due to the limitations of the original client.
 
-```text
-Interface → AddOns → FruitPlates
-```
+When a unit cannot be reliably identified, FruitPlates prefers missing information over incorrect information.
 
-If you used an older early test build, delete old SavedVariables before testing.
+## Special thanks
 
----
+**Asuri** — for his enormous support throughout the project, providing textures, class icons, ideas, testing and the inspiration behind several features.
 
-## Status
-
-FruitPlates is currently in **beta**.
-
-The addon is stable enough for public testing, but bugs may still exist.
-
-Please report:
-
-- Lua errors
-- wrong nameplate identity
-- castbars not showing
-- aura display issues
-- pet/totem weirdness
-- frame drops or stutters
-- GUI clipping or broken settings
-
-This build still has a lot of debug tools implemented such as:
-
-- /fp debug - toggle debug output
-- /fp perf - show performance/debug counters
-- /fp rescan - force a nameplate rescan 
-
----
-## SPECIAL BIG THANKS TO
-
-**Asuri** 
-
-for his enormous support and help since early stages of this project. From providing textures, class icons to simply brainstorming and bouncing off ideas and features to implement including testing and feedback. 
-
-Make sure to follow him across all of his platforms! He's an invaluable 3.3.5a creator! 
-
-[![Twitch](https://img.shields.io/badge/Twitch-%236441A5.svg?logo=twitch&logoColor=white)](https://www.twitch.tv/AsuriTV) [![Discord](https://img.shields.io/badge/Discord-%237289DA.svg?logo=discord&logoColor=white)](https://discord.gg/fkQDxPunG4) [![YouTube](https://img.shields.io/badge/YouTube-%23FF0000.svg?logo=YouTube&logoColor=white)](https://www.youtube.com/@AsuriTV)
-
-
-**exzu** 
-
-for his help with testing, feedback, ideas and third party source materials to base my project on. Eventhough most of his ideas were: "hey bro can u add this", "hey bro this is dogsh*t" <3
+And everyone who has been testing FruitPlates throughout its beta.
