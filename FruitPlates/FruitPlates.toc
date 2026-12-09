@@ -12,6 +12,7 @@ Core\Toolkit.lua
 Core\Media.lua
 Core\BarStyle.lua
 Core\Slash.lua
+Core\HelpFAQ.lua
 Core\Config.lua
 
 Modules\Nameplates\Elements\HealthBar.lua
