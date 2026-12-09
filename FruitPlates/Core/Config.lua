@@ -133,6 +133,7 @@ local PAGES = {
     {key="friendlyAuras", label="Friendly Buffs&Debuffs", builder="BuildFriendlyAuras"},
     {key="totems", label="Totems", builder="BuildTotems"},
     {key="profile", label="Profile", builder="BuildProfile"},
+    {key="help", label="Help", builder="BuildHelp"},
 }
 
 local function NextName(prefix)
@@ -146,7 +147,7 @@ local frameScripts = {
     Button = {"OnEnter", "OnLeave", "OnClick"},
     CheckButton = {"OnClick"},
     Slider = {"OnValueChanged"},
-    EditBox = {"OnMouseDown", "OnEnterPressed", "OnEscapePressed", "OnEditFocusGained", "OnEditFocusLost"},
+    EditBox = {"OnMouseDown", "OnEnterPressed", "OnEscapePressed", "OnEditFocusGained", "OnEditFocusLost", "OnTextChanged"},
 }
 local function AcquireWidget(parent, key, factory)
     if not parent._fpPagePool then return factory() end
@@ -408,6 +409,7 @@ end
 function Config:ResetCollapse()
     self.collapseOpen = nil
     self.collapseScope = nil
+    self.helpQuestion = nil
 end
 
 function Config:BuildPlatePageByGroup(group)
@@ -2771,6 +2773,89 @@ function Config:BuildProfile()
         self:SelectPage("profile")
         FP:Print("profile reset")
     end)
+end
+
+-- Contact fields are selectable but always retain their original text.
+local function HelpContact(parent, label, value, y)
+    local title = Font(parent, label, "GameFontNormal", 11)
+    title:SetPoint("TOPLEFT", parent, "TOPLEFT", 22, y)
+    local edit = PageFrame(parent, "helpContact", "EditBox", "InputBoxTemplate", "HelpContact")
+    edit:SetPoint("TOPLEFT", parent, "TOPLEFT", 28, y - 20)
+    edit:SetWidth(500)
+    edit:SetHeight(22)
+    edit:SetJustifyH("LEFT")
+    edit:SetTextInsets(5, 5, 0, 0)
+    edit:SetAutoFocus(false)
+    edit:SetText(value)
+    edit:SetCursorPosition(0)
+    edit:SetScript("OnTextChanged", function(box)
+        if box:GetText() ~= value then
+            box:SetText(value)
+            if box:HasFocus() then box:HighlightText() end
+        end
+    end)
+    edit:SetScript("OnEditFocusGained", function(box) box:HighlightText() end)
+    edit:SetScript("OnEditFocusLost", function(box) box:HighlightText(0, 0) end)
+    edit:SetScript("OnEscapePressed", function(box) box:ClearFocus() end)
+    edit:SetScript("OnEnterPressed", function(box) box:ClearFocus() end)
+end
+
+function Config:BuildHelp(keepScroll)
+    local scroll = self.scrollFrame
+    local oldScroll = keepScroll and scroll:GetVerticalScroll() or 0
+    local p = self:ClearPage()
+    self:SetPageTitle("Help & Support", "FruitPlates " .. (FP.version or "") .. " - Frequently asked questions and contact information.")
+
+    self:CreateDescription(p, "Click a contact field and press Ctrl+A, then Ctrl+C to copy.", 22, -8, 560, 11)
+    HelpContact(p, "GitHub - Downloads & documentation", "https://github.com/Fruitdealer1337/FruitPlates", -34)
+    HelpContact(p, "Discord - Support & feedback", "scartino", -88)
+    self:CreateSubDivider(p, "Frequently Asked Questions", -148)
+
+    local y = -176
+    for i, section in ipairs(FP.HelpFAQ) do
+        local key = tostring(i)
+        local open = self:CreateCollapsibleSection(p, section.title, "help", key, y, nil, function()
+            self.helpQuestion = nil
+            self:BuildHelp(true)
+        end)
+        y = y - 42
+        if open then
+            for j, entry in ipairs(section.questions) do
+                local questionKey = key .. "." .. j
+                local expanded = self.helpQuestion == questionKey
+                local row = PageFrame(p, "helpQuestion", "Frame")
+                row:SetPoint("TOPLEFT", p, "TOPLEFT", 14, y)
+                row:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+                row:SetHeight(30)
+                row:EnableMouse(true)
+                Backdrop(row, 0.045, 0.045, 0.045, 0.9, 0.55)
+                local label = Font(row, (expanded and "[-] " or "[+] ") .. entry.question, "GameFontHighlightSmall", 11)
+                label:SetPoint("LEFT", row, "LEFT", 12, 0)
+                row:SetScript("OnEnter", function(frame) frame:SetBackdropBorderColor(0.20, 0.95, 0.65, 0.95) end)
+                row:SetScript("OnLeave", function(frame) frame:SetBackdropBorderColor(0.23, 0.23, 0.23, 0.55) end)
+                row:SetScript("OnMouseUp", function(_, button)
+                    if button ~= "LeftButton" then return end
+                    if self.helpQuestion == questionKey then self.helpQuestion = nil
+                    else self.helpQuestion = questionKey end
+                    self:BuildHelp(true)
+                end)
+                y = y - 36
+                if expanded then
+                    local answer = self:CreateDescription(p, entry.answer, 32, y - 3, 540, 11)
+                    answer:SetJustifyV("TOP")
+                    local height = answer:GetStringHeight()
+                    if not height or height <= 0 then height = 100 end
+                    y = y - math.max(30, math.ceil(height) + 18)
+                end
+            end
+            y = y - 8
+        end
+    end
+    p:SetHeight(math.max(320, -y + 12))
+    if scroll.UpdateScrollChildRect then scroll:UpdateScrollChildRect() end
+    if keepScroll then
+        scroll:SetVerticalScroll(math.min(oldScroll, math.max(0, p:GetHeight() - scroll:GetHeight())))
+    end
 end
 
 function Config:CreateSidebarButton(parent, item, y)
