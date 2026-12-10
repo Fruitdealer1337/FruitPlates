@@ -203,6 +203,8 @@ function NP:ApplyTotemNameplate(frame, info, db)
         for i = 1, #layers do layers[i]:Hide() end
     end
     health._fruitplatesHealthTextFormat = nil
+    health._fruitplatesHealthTextTargetOnly = nil
+    health._fruitplatesHealthTextVisible = nil
     health._fruitplatesTextOutlineActive = nil
     health:ClearAllPoints()
     health:SetPoint("CENTER", frame, "CENTER", plateDB.xOffset or 0, plateDB.yOffset or 0)
