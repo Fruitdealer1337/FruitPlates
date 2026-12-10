@@ -671,6 +671,16 @@ function Config:UpdatePreview()
     f.UnitName=isPlayer and (friendly and "Paladin" or "Mage") or (unitType:find("PET") and "Felhunter" or "Training Dummy")
     local cfg=isPlayer and renderer.db.absorption and renderer.db.absorption[friendly and "friendly" or "enemy"]
     local absorptionTab=(key=="enemy" or key=="friendly") and self.plateTabs and self.plateTabs[key]=="absorption"
+    -- Resolve the sample target before rendering HP text as well as highlights.
+    local group=key=="npc" and "npcpet" or key
+    local plateTab=self.plateTabs and self.plateTabs[group]
+    local platePage=key=="enemy" or key=="friendly" or key=="npc"
+    local highlightTab=platePage and plateTab=="highlight"
+    local textTab=platePage and plateTab=="text"
+    local targetSampleTab=highlightTab or textTab
+    local sampleState=targetSampleTab and (p.targetSampleState or 1) or 1
+    f.isTarget=sampleState==1
+    local targetExists=sampleState~=3
     f.previewHealth = absorptionTab and p.overflowSample and cfg and cfg.enable and 28800 or HEALTH
     f:SetWidth(unitDB.health.width or 120)
     SetShown(f.Health,unitDB.health.enable==true)
@@ -690,12 +700,7 @@ function Config:UpdatePreview()
     if absorptionTab then p.switch:SetText(p.overflowSample and "Overflow Sample" or "Normal Sample"); p.switch:Show() end
     RenderAbsorb(f,cfg)
     -- Fake target state without querying the world or changing the resolver.
-    local group=key=="npc" and "npcpet" or key
-    local highlightTab=(key=="enemy" or key=="friendly" or key=="npc") and self.plateTabs and self.plateTabs[group]=="highlight"
-    local sampleState=highlightTab and (p.targetSampleState or 1) or 1
-    f.isTarget=sampleState==1
-    local targetExists=sampleState~=3
-    if highlightTab then
+    if targetSampleTab then
         p.targetSample:ClearAllPoints()
         if key=="npc" then p.targetSample:SetPoint("RIGHT",p.switch,"LEFT",-5,0)
         else p.targetSample:SetPoint("TOPRIGHT",p,"TOPRIGHT",-10,-5) end
@@ -711,7 +716,7 @@ function Config:UpdatePreview()
     local note=aura and (key=="friendlyAuras" and "Sample auras  |  layout only (whitelist bypassed)" or "Sample auras  |  layout only") or label.."  |  sample target"
     if key=="npc" then note=label.."  |  configured style (not live NPC inheritance)" end
     if key=="castbar" and not f.CastBar:IsShown() then note=label.."  |  cast bar disabled by current settings" end
-    if highlightTab then note=label.."  |  click the target sample to switch states" end
+    if targetSampleTab then note=label.."  |  click the target sample to switch states" end
     if key=="auras" then note="Click an aura group to customize it" end
     if key=="friendlyAuras" then note="Click the aura row to customize it" end
     if renderer.db.enable==false then f:Hide(); note="FruitPlates is disabled" end

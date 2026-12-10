@@ -4,7 +4,7 @@ local FP = _G.FruitPlates or {}
 _G.FruitPlates = FP
 
 FP.name = addonName or "FruitPlates"
-FP.version = "1.0.0"
+FP.version = "1.0.1"
 FP.modules = FP.modules or {}
 FP.debug = false
 

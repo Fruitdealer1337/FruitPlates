@@ -20,13 +20,18 @@ local NAMEPLATE_STYLES = {
 }
 
 local HEALTH_TEXT_FORMATS = {
-    {label = "Disabled", value = "NONE"},
     {label = "Current HP", value = "CURRENT"},
     {label = "Current HP (Short)", value = "SHORT"},
     {label = "Percentage (No % Sign)", value = "PERCENT_NUMBER"},
     {label = "Percentage", value = "PERCENT"},
     {label = "Current / Maximum HP", value = "CURRENT_MAX"},
     {label = "Current HP + %", value = "CURRENT_PERCENT"},
+}
+
+local HEALTH_TEXT_VISIBILITY = {
+    {label = "All Nameplates", value = "ALL"},
+    {label = "Current Target Only", value = "TARGET"},
+    {label = "Disabled", value = "OFF"},
 }
 
 local TEXT_ANCHORS = {
@@ -201,6 +206,7 @@ local function PageTexture(parent, layer)
 end
 
 function Config:ReleasePageWidgets()
+    self:CloseTextureMenu()
     if not self.pageWidgets or #self.pageWidgets == 0 then return end
     -- Finish the old edit session before recycling its callbacks.
     if GetCurrentKeyBoardFocus then
@@ -611,6 +617,7 @@ function Config:CreateDropdown(parent, label, desc, x, y, width, choices, getVal
     local generation = (dd._fpMenuGeneration or 0) + 1
     dd._fpMenuGeneration = generation
     UIDropDownMenu_Initialize(dd, function(self, level)
+        Config:CloseTextureMenu()
         for i = 1, #choices do
             local choice = choices[i]
             local info = UIDropDownMenu_CreateInfo()
@@ -635,6 +642,235 @@ function Config:CreateDropdown(parent, label, desc, x, y, width, choices, getVal
 end
 
 
+
+
+-- Shared statusbar picker; its scroll child and rows are reused across pages.
+local TEXTURE_ROW_HEIGHT = 18
+local TEXTURE_MENU_PAD = 5
+local function TexturePreview(texture, value, alpha)
+    if value == "INHERIT" then value = FP.db.nameplates.statusbar end
+    texture:SetTexture(FP:FetchMedia("statusbar", value))
+    texture:SetVertexColor(1, 1, 1, 1)
+    texture:SetAlpha(alpha or 1)
+end
+
+local function TextureLabel(parent, anchor, right)
+    local label = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local font, size = label:GetFont()
+    if font then label:SetFont(font, size, "OUTLINE") end
+    label:SetPoint("LEFT", anchor, "LEFT", 4, 0)
+    label:SetPoint("RIGHT", anchor, "RIGHT", right or -3, 0)
+    label:SetJustifyH("LEFT")
+    label:SetShadowColor(0, 0, 0, 1)
+    label:SetShadowOffset(1, -1)
+    return label
+end
+
+function Config:CloseTextureMenu()
+    local menu = self.textureMenu
+    if not menu then return end
+    menu:Hide()
+    menu:SetScript("OnUpdate", nil)
+    menu.anchor, menu.choose = nil, nil
+    for _, row in ipairs(menu.rows) do row.value = nil end
+end
+
+local function ScrollTextures(menu, delta)
+    local _, max = menu.slider:GetMinMaxValues()
+    menu.slider:SetValue(Clamp(menu.slider:GetValue() - delta * TEXTURE_ROW_HEIGHT * 3, 0, max))
+end
+
+local function CreateTextureMenu()
+    local menu = CreateFrame("Frame", nil, UIParent)
+    Backdrop(menu, .035, .035, .035, 1)
+    menu:SetBackdropBorderColor(.36, .36, .36, 1)
+    menu:SetFrameStrata("FULLSCREEN_DIALOG")
+    menu:SetClampedToScreen(true)
+    menu:EnableMouse(true)
+    menu:EnableMouseWheel(true)
+    menu:Hide()
+    menu.rows = {}
+
+    local scroll = CreateFrame("ScrollFrame", nil, menu)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetWidth(1); content:SetHeight(1)
+    scroll:SetScrollChild(content)
+    content:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, 0)
+    menu.scroll, menu.content = scroll, content
+    scroll:EnableMouseWheel(true)
+
+    local slider = CreateFrame("Slider", nil, menu)
+    slider:SetOrientation("VERTICAL")
+    slider:SetWidth(12)
+    slider:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -4, -5)
+    slider:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -4, 5)
+    slider:SetBackdrop({bgFile = [[Interface\Buttons\UI-SliderBar-Background]], edgeFile = [[Interface\Buttons\UI-SliderBar-Border]], tile = true, tileSize = 8, edgeSize = 8, insets = {left=3,right=3,top=3,bottom=3}})
+    slider:SetThumbTexture([[Interface\Buttons\UI-SliderBar-Button-Vertical]])
+    slider:SetMinMaxValues(0, 0)
+    slider:SetValueStep(1)
+    slider:SetScript("OnValueChanged", function(_, value) scroll:SetVerticalScroll(value) end)
+    slider:EnableMouseWheel(true)
+    menu.slider = slider
+    local function Wheel(_, delta) ScrollTextures(menu, delta) end
+    menu:SetScript("OnMouseWheel", Wheel)
+    scroll:SetScript("OnMouseWheel", Wheel)
+    slider:SetScript("OnMouseWheel", Wheel)
+    menu.wheel = Wheel
+    return menu
+end
+
+local function GetTextureRow(menu, index)
+    local row = menu.rows[index]
+    if row then return row end
+    row = CreateFrame("Button", nil, menu.content)
+    row:SetHeight(TEXTURE_ROW_HEIGHT)
+    row:SetPoint("TOPLEFT", menu.content, "TOPLEFT", 0, -(index - 1) * TEXTURE_ROW_HEIGHT)
+    row:SetPoint("TOPRIGHT", menu.content, "TOPRIGHT", 0, -(index - 1) * TEXTURE_ROW_HEIGHT)
+    row.preview = row:CreateTexture(nil, "ARTWORK")
+    row.preview:SetPoint("TOPLEFT", row, "TOPLEFT", 18, -1)
+    row.preview:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -1, 1)
+    row.label = TextureLabel(row, row.preview)
+    row.check = row:CreateTexture(nil, "OVERLAY")
+    row.check:SetTexture([[Interface\Buttons\UI-CheckBox-Check]])
+    row.check:SetWidth(16); row.check:SetHeight(16)
+    row.check:SetPoint("LEFT", row, "LEFT", 0, 0)
+    row:SetHighlightTexture([[Interface\QuestFrame\UI-QuestTitleHighlight]], "ADD")
+    row:SetScript("OnClick", function(button)
+        local callback, value = menu.choose, button.value
+        Config:CloseTextureMenu()
+        if callback and value then callback(value) end
+    end)
+    row:EnableMouseWheel(true)
+    row:SetScript("OnMouseWheel", menu.wheel)
+    menu.rows[index] = row
+    return row
+end
+
+local function TextureChoiceSort(a, b)
+    if a.value == "INHERIT" then return b.value ~= "INHERIT" end
+    if b.value == "INHERIT" then return false end
+    return string.lower(a.label) < string.lower(b.label)
+end
+
+function Config:OpenTextureMenu(anchor, choices, getValue, choose)
+    local menu = self.textureMenu
+    local same = menu and menu:IsShown() and menu.anchor == anchor
+    self:CloseTextureMenu()
+    if same or #choices == 0 then return end
+    if CloseDropDownMenus then CloseDropDownMenus() end
+    if FP.AuraManager then FP.AuraManager:CloseMenu() end
+    if not menu then
+        menu = CreateTextureMenu()
+        self.textureMenu = menu
+    end
+    menu.anchor, menu.choose = anchor, choose
+    local ordered = {}
+    for i, choice in ipairs(choices) do ordered[i] = choice end
+    table.sort(ordered, TextureChoiceSort)
+    local selected, selectedIndex = getValue(), 1
+    for i, choice in ipairs(ordered) do
+        local row = GetTextureRow(menu, i)
+        row.value = choice.value
+        TexturePreview(row.preview, choice.value)
+        row.label:SetText(choice.label)
+        if choice.value == selected then
+            row.check:Show()
+            selectedIndex = i
+        else
+            row.check:Hide()
+        end
+        row:Show()
+    end
+    for i = #ordered + 1, #menu.rows do menu.rows[i]:Hide() end
+
+    local scale = anchor:GetEffectiveScale() / menu:GetEffectiveScale()
+    local screenHeight = UIParent:GetHeight() * UIParent:GetEffectiveScale() / menu:GetEffectiveScale()
+    local fullHeight = #ordered * TEXTURE_ROW_HEIGHT
+    local preferred = math.min(fullHeight + 2 * TEXTURE_MENU_PAD, math.floor(screenHeight * .4))
+    local below = (anchor:GetBottom() or screenHeight / 2 / scale) * scale - 8
+    local above = screenHeight - (anchor:GetTop() or screenHeight / 2 / scale) * scale - 8
+    local openUp = below < preferred and above > below
+    local available = openUp and above or below
+    local viewHeight = math.max(TEXTURE_ROW_HEIGHT, math.min(fullHeight,
+        math.floor((math.min(preferred, available) - 2 * TEXTURE_MENU_PAD) / TEXTURE_ROW_HEIGHT) * TEXTURE_ROW_HEIGHT))
+    local maxScroll = fullHeight - viewHeight
+    local width = anchor:GetWidth() * scale
+    local scrollbarSpace = maxScroll > 0 and 16 or 0
+    menu:SetWidth(width)
+    menu:SetHeight(viewHeight + 2 * TEXTURE_MENU_PAD)
+    menu:ClearAllPoints()
+    if openUp then
+        menu:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 2)
+    else
+        menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+    end
+    local scroll = menu.scroll
+    scroll:ClearAllPoints()
+    scroll:SetPoint("TOPLEFT", menu, "TOPLEFT", TEXTURE_MENU_PAD, -TEXTURE_MENU_PAD)
+    scroll:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -TEXTURE_MENU_PAD - scrollbarSpace, TEXTURE_MENU_PAD)
+    menu.content:SetWidth(width - 2 * TEXTURE_MENU_PAD - scrollbarSpace)
+    menu.content:SetHeight(fullHeight)
+    menu.slider:SetMinMaxValues(0, maxScroll)
+    if maxScroll > 0 then menu.slider:Show() else menu.slider:Hide() end
+    local initial = Clamp(selectedIndex * TEXTURE_ROW_HEIGHT - viewHeight, 0, maxScroll)
+    menu:Show()
+    if scroll.UpdateScrollChildRect then scroll:UpdateScrollChildRect() end
+    menu.slider:SetValue(initial)
+    scroll:SetVerticalScroll(initial)
+    if menu.Raise then menu:Raise() end
+
+    local wasDown = IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton")
+    menu:SetScript("OnUpdate", function()
+        if not anchor:IsVisible() or not Config.window or not Config.window:IsShown() then
+            Config:CloseTextureMenu(); return
+        end
+        local down = IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton")
+        if down and not wasDown and not MouseIsOver(menu) and not MouseIsOver(anchor) then
+            Config:CloseTextureMenu(); return
+        end
+        wasDown = down
+    end)
+end
+
+function Config:CreateTextureDropdown(parent, label, desc, x, y, width, choices, getValue, setValue)
+    local fs = Font(parent, label, "GameFontNormal", 11)
+    fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    local button = PageFrame(parent, "textureDropdown", "Button")
+    button:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y - 23)
+    button:SetWidth(width or 190); button:SetHeight(24)
+    if not button.preview then
+        Backdrop(button, .065, .065, .065, 1)
+        button:SetBackdropBorderColor(.36, .36, .36, 1)
+        button.preview = button:CreateTexture(nil, "ARTWORK")
+        button.preview:SetPoint("TOPLEFT", button, "TOPLEFT", 3, -3)
+        button.preview:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -24, 3)
+        button.previewLabel = TextureLabel(button, button.preview)
+        button.arrow = button:CreateTexture(nil, "OVERLAY")
+        button.arrow:SetTexture([[Interface\ChatFrame\UI-ChatIcon-ScrollDown-Up]])
+        button.arrow:SetWidth(20); button.arrow:SetHeight(20)
+        button.arrow:SetPoint("RIGHT", button, "RIGHT", -2, 0)
+        button:SetHighlightTexture([[Interface\Buttons\UI-Common-MouseHilight]], "ADD")
+    end
+    button.Refresh = function(self)
+        local value = getValue()
+        TexturePreview(self.preview, value, .75)
+        local label = tostring(value or "")
+        for _, choice in ipairs(choices) do
+            if choice.value == value then label = choice.label; break end
+        end
+        self.previewLabel:SetText(label)
+    end
+    button:SetScript("OnClick", function(self)
+        Config:OpenTextureMenu(self, choices, getValue, function(value)
+            setValue(value)
+            self:Refresh()
+            Config:RefreshPlates()
+        end)
+    end)
+    button:Refresh()
+    table.insert(parent.controls, button)
+    return button
+end
 
 function Config:ReleaseColorPickerKeyboard()
     if not ColorPickerFrame then return end
@@ -1140,14 +1376,21 @@ function Config:CreateHealthTextControls(p, group, y)
         self:ForEachUnit(group, function(db) func(db.health) end)
     end
     self:CreateSubDivider(p, "Health Text Settings", y)
-    self:CreateDropdown(p, "Health Text", nil, 24, y - 48, 190, HEALTH_TEXT_FORMATS,
-        function() return first().text.enable and (first().text.format or "CURRENT_PERCENT") or "NONE" end,
+    self:CreateDropdown(p, "Visibility", nil, 24, y - 48, 190, HEALTH_TEXT_VISIBILITY,
+        function()
+            local text = first().text
+            return text.enable == true and (text.visibility == "TARGET" and "TARGET" or "ALL") or "OFF"
+        end,
         function(v)
             each(function(health)
-                health.text.enable = v ~= "NONE"
-                if v ~= "NONE" then health.text.format = v end
+                health.text.enable = v ~= "OFF"
+                if v ~= "OFF" then health.text.visibility = v end
             end)
         end)
+    self:CreateDropdown(p, "Health Text Format", nil, 300, y - 48, 190, HEALTH_TEXT_FORMATS,
+        function() return first().text.format or "CURRENT_PERCENT" end,
+        function(v) each(function(health) health.text.format = v end) end)
+    y = y - 68
     self:CreateSlider(p, "Health Text Size", nil, 300, y - 70, 6, 24, 1,
         function() return first().text.fontSize or 10 end,
         function(v) each(function(health) health.text.fontSize = v end) end)
@@ -1203,7 +1446,7 @@ function Config:BuildPlateHealthbarTab(group)
         self:CreateSlider(p, "Height", nil, 300, y - 30, 4, 34, 1,
             function() return first().health.height or 10 end,
             function(v) each(function(db) db.health.height = v end) end)
-        self:CreateDropdown(p, "Texture", nil, 24, y - 112, 190, FP.StatusbarTextureOptions,
+        self:CreateTextureDropdown(p, "Texture", nil, 24, y - 112, 190, FP.StatusbarTextureOptions,
             function() return self:GetHealthbarTexture(first()) end,
             function(v) self:SetHealthbarTextureForGroup(group, v) end)
         self:CreateHealthStyleControls(p, group, y - 112)
@@ -1550,7 +1793,7 @@ function Config:BuildNPCPetHealthbarTab()
         self:CreateSlider(p, "NPC Height", nil, 300, y - 10, 4, 34, 1,
             function() return npc().health.height or 10 end,
             function(v) eachNPC(function(db) db.health.height = v end) end)
-        self:CreateDropdown(p, "Texture", nil, 24, y - 82, 190, FP.StatusbarTextureOptions,
+        self:CreateTextureDropdown(p, "Texture", nil, 24, y - 82, 190, FP.StatusbarTextureOptions,
             function() return self:GetHealthbarTexture(npc()) end,
             function(v) eachNPC(function(db) db.health.statusbar = v end) end)
         self:CreateHealthStyleControls(p, "npc", y - 82)
@@ -1567,7 +1810,7 @@ function Config:BuildNPCPetHealthbarTab()
             function() return pet().health.height or 8 end,
             function(v) eachPet(function(db) db.health.height = v end) end)
         self:CreateDescription(p, "Pet settings only work when FruitPlates knows the plate is really a pet. In arenas, party, or raid this is ALWAYS reliable. In the open world, the old 3.3.5a client often does not tell addons that a visible nameplate is a pet until you target or mouseover it. Until then, friendly pets use Friendly NPC settings and enemy pets use Enemy Plate settings.", 24, y - 82, 540)
-        self:CreateDropdown(p, "Texture", nil, 24, y - 162, 190, FP.StatusbarTextureOptions,
+        self:CreateTextureDropdown(p, "Texture", nil, 24, y - 162, 190, FP.StatusbarTextureOptions,
             function() return self:GetHealthbarTexture(pet()) end,
             function(v) eachPet(function(db) db.health.statusbar = v end) end)
         self:CreateHealthStyleControls(p, "pet", y - 162)
@@ -1847,7 +2090,7 @@ function Config:BuildEnemyPlateHealthbarTab()
         self:CreateSlider(p, "Height", nil, 300, y - 30, 4, 34, 1,
             function() return first().health.height or 10 end,
             function(v) each(function(db) db.health.height = v end) end)
-        self:CreateDropdown(p, "Texture", nil, 24, y - 112, 190, FP.StatusbarTextureOptions,
+        self:CreateTextureDropdown(p, "Texture", nil, 24, y - 112, 190, FP.StatusbarTextureOptions,
             function() return self:GetHealthbarTexture(first()) end,
             function(v) self:SetHealthbarTextureForGroup(group, v) end)
         self:CreateHealthStyleControls(p, group, y - 112)
@@ -2136,7 +2379,7 @@ function Config:BuildCastBar()
             self:CreateSlider(p, "Cast Bar Y", nil, 300, y - 84, -80, 80, 0.1,
                 function() return first().yOffset or -4 end,
                 function(v) each(function(cb) cb.yOffset = v end) end)
-            self:CreateDropdown(p, "Texture", nil, 24, y - 162, 190, FP.StatusbarTextureOptions,
+            self:CreateTextureDropdown(p, "Texture", nil, 24, y - 162, 190, FP.StatusbarTextureOptions,
                 function() return root.statusbar or "FurtiPlates Shade" end,
                 function(v) root.statusbar = v end)
             y = y - 270
@@ -2620,7 +2863,7 @@ function Config:BuildTotemsNameplatesTab()
         self:CreateDropdown(p, "Nameplate Style", nil, 24, y - 10, 190, NAMEPLATE_STYLES,
             function() return FP:GetBarStyle(db.nameplate.style) end,
             function(v) db.nameplate.style = v end)
-        self:CreateDropdown(p, "Statusbar Texture", nil, 300, y - 10, 190, TOTEM_STATUSBAR_TEXTURES,
+        self:CreateTextureDropdown(p, "Statusbar Texture", nil, 300, y - 10, 190, TOTEM_STATUSBAR_TEXTURES,
             function() return db.nameplate.statusbar or "INHERIT" end,
             function(v) db.nameplate.statusbar = v end)
         self:CreateSlider(p, "Width", nil, 24, y - 85, 20, 180, 1,
@@ -3029,6 +3272,7 @@ function Config:CreateWindow()
     self.sidebar = sidebar
     self.content = content
     self.scrollFrame = scroll
+    scroll:HookScript("OnVerticalScroll", function() Config:CloseTextureMenu() end)
     self.scrollChild = child
     self.sidebarButtons = {}
 
