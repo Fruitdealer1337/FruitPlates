@@ -2,7 +2,7 @@
 ## Title: FruitPlates
 ## Notes: Standalone nameplates for WoW 3.3.5a.
 ## Author: Fruitdealer1337
-## Version: 1.0.0
+## Version: 1.0.1
 ## SavedVariables: FruitPlatesDB
 
 Core\Init.lua
