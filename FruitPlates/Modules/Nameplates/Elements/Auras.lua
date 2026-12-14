@@ -954,6 +954,25 @@ function NP:Update_Auras(frame, reason, eventUnit)
     self:Configure_Auras(frame)
     if isFriendlyAuraPlate then
         ScanFriendlyAuras(frame, unit, db, auras.records, auras.recordPool)
+        local lockout = self:GetActiveInterruptLockout(unit)
+        if lockout then
+            local name = GetSpellInfo(lockout.spellID) or lockout.spellName
+            if IsFriendlyAuraWhitelisted(db, name, lockout.spellID)
+                and not FP:IsFriendlyAuraBlacklisted(db, lockout.spellID, name) then
+                for i = #auras.records, 1, -1 do
+                    if auras.records[i].spellID == lockout.spellID then
+                        local old = table.remove(auras.records, i)
+                        ClearTable(old)
+                        auras.recordPool[#auras.recordPool + 1] = old
+                    end
+                end
+                AddLockoutRecord(auras.records, auras.recordPool, lockout)
+                local record = auras.records[#auras.records]
+                local rule = FP:GetFriendlyAuraRule(db, record.spellID, record.name)
+                record.priority = rule and rule.priority or 9
+                record.effect = rule and rule.effect or nil
+            end
+        end
     else
         ScanAuras(frame, unit, db, auras.records, auras.recordPool)
         AddLockoutRecord(auras.records, auras.recordPool, self:GetActiveInterruptLockout(unit))
